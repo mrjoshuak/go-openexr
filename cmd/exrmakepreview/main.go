@@ -304,48 +304,43 @@ func buildPreview(fb *exr.RGBAFrameBuffer, requestedWidth int) exr.Preview {
 	}
 
 	pixels := make([]byte, targetW*targetH*4)
-	scaleX := float64(srcW) / float64(targetW)
-	scaleY := float64(srcH) / float64(targetH)
+	// Point sampling, because that is what the reference does:
+	// pixels[int(y*fy+.5)][int(x*fx+.5)] in makePreview.cpp. Box filtering
+	// produces a visibly better thumbnail and was what this tool did first,
+	// but a tool named exrmakepreview whose output differs from
+	// exrmakepreview's is the kind of divergence this repository exists to
+	// avoid — measured on a noise image at -w 15, the two strategies differed
+	// by up to 42 and about 5.8 on average per byte while agreeing exactly on
+	// any constant image, which is precisely the sort of difference a
+	// flat-fixture check cannot see.
+	// Endpoint-inclusive: preview pixel 0 maps to source 0 and the last maps
+	// to the last source pixel, so the thumbnail spans the whole image rather
+	// than stopping short of the right and bottom edges.
+	fx := 1.0
+	if targetW > 1 {
+		fx = float64(srcW-1) / float64(targetW-1)
+	}
+	fy := 1.0
+	if targetH > 1 {
+		fy = float64(srcH-1) / float64(targetH-1)
+	}
 
 	for py := 0; py < targetH; py++ {
-		sy0 := int(float64(py) * scaleY)
-		sy1 := int(math.Ceil(float64(py+1) * scaleY))
-		if sy1 <= sy0 {
-			sy1 = sy0 + 1
-		}
-		if sy1 > srcH {
-			sy1 = srcH
+		sy := int(float64(py)*fy + 0.5)
+		if sy >= srcH {
+			sy = srcH - 1
 		}
 		for px := 0; px < targetW; px++ {
-			sx0 := int(float64(px) * scaleX)
-			sx1 := int(math.Ceil(float64(px+1) * scaleX))
-			if sx1 <= sx0 {
-				sx1 = sx0 + 1
+			sx := int(float64(px)*fx + 0.5)
+			if sx >= srcW {
+				sx = srcW - 1
 			}
-			if sx1 > srcW {
-				sx1 = srcW
-			}
-
-			var sumR, sumG, sumB, sumA float64
-			var n float64
-			for sy := sy0; sy < sy1; sy++ {
-				for sx := sx0; sx < sx1; sx++ {
-					r, g, b, a := fb.GetPixel(sx, sy)
-					sumR += float64(r)
-					sumG += float64(g)
-					sumB += float64(b)
-					sumA += float64(a)
-					n++
-				}
-			}
-
+			r, g, b, a := fb.GetPixel(sx, sy)
 			idx := (py*targetW + px) * 4
-			if n > 0 {
-				pixels[idx+0] = gammaByte(sumR / n)
-				pixels[idx+1] = gammaByte(sumG / n)
-				pixels[idx+2] = gammaByte(sumB / n)
-				pixels[idx+3] = linearByte(sumA / n)
-			}
+			pixels[idx+0] = gammaByte(float64(r))
+			pixels[idx+1] = gammaByte(float64(g))
+			pixels[idx+2] = gammaByte(float64(b))
+			pixels[idx+3] = linearByte(float64(a))
 		}
 	}
 

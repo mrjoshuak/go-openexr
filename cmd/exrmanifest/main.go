@@ -4,7 +4,7 @@
 //
 // Usage:
 //
-//	exrmanifest infile
+//	exrmanifest infile [infile ...]
 //
 // This library has no idmanifest type of its own: header.go's attribute
 // reader treats any attribute type it does not recognize as opaque bytes (see
@@ -22,6 +22,27 @@
 // derived from nothing real — would be worse than saying nothing, so this
 // tool always says plainly that the payload is undecoded, never invents its
 // contents, and exits 0 whether or not it finds an attribute to report on.
+//
+// Multiple files are processed in order, matching the reference exrmanifest's
+// "imagefile [imagefile ...]" usage. Unlike this repo's exrheader — which
+// prints a "file X:" header before every file's output, one or many — the
+// reference exrmanifest prints NO filename at all, for one file or several:
+// running it on two files with no manifest prints "no manifest found" twice
+// in a row, with nothing to say which line belongs to which file. That was
+// checked directly against /opt/homebrew/bin/exrmanifest (OpenEXR 3.4.14)
+// rather than assumed. This tool deliberately does NOT copy that ambiguity:
+// when given more than one file it prints a "path:" header before each
+// file's result, so multi-file output stays attributable — a case the
+// reference's own output cannot resolve. A single file's output is
+// unchanged: no header, matching the reference exactly (both this tool and
+// the reference give this a bare "no manifest found" line with nothing
+// filename-shaped before it).
+//
+// The reference also aborts at the first file it cannot open rather than
+// continuing to the rest of the list (verified: `exrmanifest bad.exr ok.exr`
+// never reports on ok.exr). This tool matches that: an open failure stops
+// the run immediately, with a non-zero exit, rather than best-effort
+// continuing past it.
 package main
 
 import (
@@ -49,22 +70,31 @@ func main() {
 			os.Exit(0)
 		}
 	}
-	if len(args) != 1 {
+	if len(args) < 1 {
 		usageMessage(os.Stderr, false)
 		os.Exit(2)
 	}
 
-	if err := run(args[0]); err != nil {
-		fmt.Fprintf(os.Stderr, "exrmanifest: %v\n", err)
-		os.Exit(1)
+	// A header before each file's output disambiguates multi-file runs; see
+	// the package doc comment for why this tool adds one and the reference
+	// does not. A single file's output is unchanged, header-less.
+	showHeader := len(args) > 1
+	for _, path := range args {
+		if showHeader {
+			fmt.Printf("%s:\n", path)
+		}
+		if err := run(path); err != nil {
+			fmt.Fprintf(os.Stderr, "exrmanifest: %v\n", err)
+			os.Exit(1) // stop at the first failure, matching the reference
+		}
 	}
 }
 
 func usageMessage(w *os.File, verbose bool) {
-	fmt.Fprintf(w, "Usage: exrmanifest infile\n")
+	fmt.Fprintf(w, "Usage: exrmanifest infile [infile ...]\n")
 	if verbose {
 		fmt.Fprintln(w, "")
-		fmt.Fprintln(w, "Report any \"idmanifest\" header attribute found in infile.")
+		fmt.Fprintln(w, "Report any \"idmanifest\" header attribute found in each infile.")
 		fmt.Fprintln(w, "This library does not decode the ID manifest payload; it only")
 		fmt.Fprintln(w, "locates the attribute and describes the raw bytes it holds.")
 		fmt.Fprintln(w, "")
@@ -99,7 +129,9 @@ func run(path string) error {
 	}
 
 	if !found {
-		fmt.Printf("%s: no idmanifest attribute found\n", path)
+		// Matches the reference exrmanifest's exact wording for this case,
+		// verified against /opt/homebrew/bin/exrmanifest.
+		fmt.Println("no manifest found")
 	}
 	return nil
 }

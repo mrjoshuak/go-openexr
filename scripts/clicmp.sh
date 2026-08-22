@@ -78,6 +78,23 @@ for v in 0.0 0.05 0.1 0.18 0.25 0.5 1.0 2.0 8.0; do
 done
 [ "$fails" -eq 0 ] && echo "ok: exrmakepreview matches the reference's tone curve at 9 levels from 0 to 8.0, knee included"
 
+# ---- exrmakepreview: the spatial sampling ------------------------------
+# The constant fixtures above cannot see this and did not: on a flat image
+# every downsampling strategy agrees, so a check built only from them verified
+# the tone curve while silently passing a tool that box-filtered where the
+# reference point-samples. On noise the two differed on 476 of 660 bytes.
+# The fixture here is noise for exactly that reason, and the comparison is
+# byte-for-byte over the whole preview rather than one pixel.
+oiiotool --pattern noise:type=uniform:seed=11 128x96 3 -d half -o "$WORK/n.exr" >/dev/null 2>&1
+"$WORK/exrmakepreview" -w 15 "$WORK/n.exr" "$WORK/n_ours.exr" >/dev/null 2>&1
+exrmakepreview -w 15 "$WORK/n.exr" "$WORK/n_ref.exr" >/dev/null 2>&1
+if d=$(python3 "$REPO/scripts/prevcmp.py" "$WORK/n_ours.exr" "$WORK/n_ref.exr"); then
+	echo "ok: exrmakepreview reproduces the reference's preview byte for byte on a noise image, so the sampling grid matches and not merely the tone curve"
+else
+	echo "differ: exrmakepreview on noise — $d"
+	fails=$((fails + 1))
+fi
+
 # ---- exrstdattr: the attributes land where the reference puts them -------
 oiiotool --pattern constant:color=0.5,0.4,0.3 32x32 3 -d half -o "$WORK/s.exr" >/dev/null 2>&1
 "$WORK/exrstdattr" -owner "gate" -string k v "$WORK/s.exr" "$WORK/s_ours.exr" >/dev/null 2>&1

@@ -2215,6 +2215,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "preview-sampling-grid-drops-the-endpoint",
+      "codec": "core",
+      "description": "exrmakepreview maps preview pixels with srcW/targetW instead of the reference's (srcW-1)/(targetW-1)",
+      "spec": "The reference samples the source at int(x*fx+0.5) with fx = (w-1)/(previewWidth-1), so preview pixel 0 lands on source 0 and the last lands on the last source pixel. Using w/previewWidth instead shifts every sample and stops short of the right and bottom edges. On any constant image the two are indistinguishable — which is how the earlier box-filter version passed a gate built entirely from flat fixtures — and on noise they differ on 476 of 660 bytes. The check that sees it compares a whole preview of a noise image against the reference's, byte for byte.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrmakepreview/main.go",
+          "count": 1,
+          "old": "\t\tfx = float64(srcW-1) / float64(targetW-1)",
+          "new": "\t\tfx = float64(srcW) / float64(targetW)"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./cmd/exrmakepreview/",
+          "run": "TestPreviewToneCurveMatchesTheReference"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrmakepreview/",
+          "run": "TestPreviewSamplingGridMatchesTheReference"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

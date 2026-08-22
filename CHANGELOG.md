@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.31] - 2026-08-22
+
+### Fixed
+- **`cmd/exrmakepreview` sampled the wrong source pixels.** v1.4.30 fixed the
+  tone curve and left the spatial sampling wrong: this tool box-filtered where
+  the reference point-samples, and mapped preview pixels with
+  `srcW/targetW` rather than the reference's `(srcW-1)/(targetW-1)`, so every
+  sample was shifted and the right and bottom edges were never reached.
+  Measured on a noise image at `-w 15`, 476 of 660 preview bytes differed.
+  Both are fixed; the preview is now byte-identical to the reference's.
+
+  **The gate could not see this, and that is the more useful finding.**
+  v1.4.30's check compared constant-colour fixtures across nine brightness
+  levels — which is what caught the missing knee — and on a flat image every
+  downsampling strategy agrees exactly. A check built entirely from constant
+  fixtures verifies the tone curve and is blind to the sampling grid by
+  construction. The comparison now includes a whole-preview byte-for-byte diff
+  against the reference on a noise image.
+
+  Credit where it is due: the divergence was found by a subagent that had been
+  asked only to verify the tools, reported it as "expected and correct, NOT a
+  bug" because it followed the box-filter instruction it had been given, and
+  described the measurement precisely enough to show the instruction was wrong.
+
+### Added
+- `scripts/prevcmp.py`, comparing two files' preview attributes byte for byte.
+  It walks the header rather than searching for the attribute name, because a
+  preview's pixels are arbitrary bytes and can contain any pattern a search
+  would look for.
+- `TestPreviewSamplingGridMatchesTheReference`, on a ramp whose value is the
+  column index so a preview byte names the column it came from. Mutation 62
+  restores the count-based mapping; the tone-curve test survives it and only
+  this one dies, which is the two blind spots being independent.
+
+### Gate
+- 275 checks, 0 failures, 0 skipped. 62 mutations, 0 mismatches.
+
 ## [1.4.30] - 2026-08-22
 
 ### Fixed
