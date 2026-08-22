@@ -2372,11 +2372,31 @@ else
 	# bytes changed but that libOpenEXR still opens the file afterwards — an
 	# in-place write into the middle of a header is exactly the operation that
 	# corrupts a file silently if the offset is wrong by one attribute.
-	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage' >"$WORK/conv.log" 2>&1; then
+	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage|TestTiledRGBAWriter' >"$WORK/conv.log" 2>&1; then
 		if [ -x "$WORK/pvtool" ] || go build -o "$WORK/pvtool" ./scripts/exrpreview/ 2>/dev/null; then
 			"$WORK/pvtool" "$WORK/pv.exr" >/dev/null 2>&1
-			if exrheader "$WORK/pv.exr" 2>&1 | grep -q "preview (type preview)"; then
-				pass "convenience APIs: the RGBA reader honours a crop window, IsComplete tells a rebuilt file from a fully written one, and a preview updated in place is still read by the reference"
+			# The tiled-RGBA pyramid, checked by the reference rather than by
+			# this library reading its own output. The fixture is a
+			# checkerboard because level 1 of one is uniform 0.5 under a box
+			# filter and 0 or 1 under point sampling: a pyramid that was
+			# decimated rather than filtered passes every structural check —
+			# right level count, right sizes, readable tiles — and is useless
+			# for the one thing a pyramid is for. This is the assertion that
+			# can tell them apart, made by a reader that is not us.
+			mip_ok=0
+			if go build -o "$WORK/trgba" ./scripts/exrtiledrgba/ 2>/dev/null &&
+				"$WORK/trgba" "$WORK/trgba.exr" >/dev/null 2>&1; then
+				levels=$(oiiotool --info -v "$WORK/trgba.exr" 2>/dev/null | grep -i "MIP-map levels" | tr -d ' ')
+				mip1=$(oiiotool "$WORK/trgba.exr" --selectmip 1 --printstats 2>/dev/null |
+					grep -i "Stats Min" | awk '{print $3}')
+				if [ "$levels" = "MIP-maplevels:64x6432x3216x168x84x42x21x1" ] && [ "$mip1" = "0.500000" ]; then
+					mip_ok=1
+				fi
+			fi
+			if [ "$mip_ok" != "1" ]; then
+				fail "tiled RGBA writer: the reference does not read the pyramid as box-filtered (levels='$levels' level-1 min='$mip1')"
+			elif exrheader "$WORK/pv.exr" 2>&1 | grep -q "preview (type preview)"; then
+				pass "convenience APIs: the RGBA reader honours a crop window, IsComplete tells a rebuilt file from a fully written one, a preview updated in place is still read by the reference, and the reference reads the tiled-RGBA writer's full 7-level pyramid with level 1 uniformly 0.5 — box-filtered, not decimated"
 			else
 				fail "convenience APIs: the reference cannot read a file whose preview was updated in place; the in-place write landed at the wrong offset"
 			fi

@@ -491,12 +491,21 @@ result through its own reconstruction, and only libOpenEXR can say otherwise.
 Mutation 58 lands the write eight bytes early, on the dimensions instead of
 the pixels, and is killed by that check.
 
-Still open here: no tiled-RGBA writer (`ImfTiledRgbaFile.h`), and no
-OpenEXRUtil `Image`/`DeepImage` layer, which is the reference's own answer to
-"read a whole file into memory without thinking about frame buffers". No C core
-API (`OpenEXRCore/`) and no cgo binding, which is a deliberate difference
-rather than an omission — this library exists to be pure Go — but callers
-porting C code should know it.
+~~The tiled-RGBA writer~~ landed in v1.4.28. `TiledRGBAOutputFile` takes an
+image and produces a tiled file, optionally with a full mipmap pyramid, box
+filtered as the reference's own does. The pyramid is gated by libOpenEXR rather
+than by this library reading its own output, on a checkerboard fixture chosen
+because it is the content that can tell filtering from decimation: level 1 of a
+checkerboard is uniform 0.5 under a box filter and 0 or 1 under point sampling,
+and every structural check — level count, level sizes, readable tiles — passes
+either way. `oiiotool --selectmip 1` reports 0.5. Mutation 59 point-samples the
+reduction and dies against that.
+
+Still open here: no OpenEXRUtil `Image`/`DeepImage` layer, which is the
+reference's own answer to "read a whole file into memory without thinking about
+frame buffers". No C core API (`OpenEXRCore/`) and no cgo binding, which is a
+deliberate difference rather than an omission — this library exists to be pure
+Go — but callers porting C code should know it.
 
 **Command-line tools.** The reference ships `exrstdattr`, `exrmakepreview` and
 `exrmanifest`; this repository has no equivalent.

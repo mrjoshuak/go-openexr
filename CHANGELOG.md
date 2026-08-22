@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.28] - 2026-08-22
+
+### Added
+- **`TiledRGBAOutputFile`**, the tiled half of the RGBA convenience layer
+  (`ImfTiledRgbaFile.h`). It takes an image and writes a tiled file, optionally
+  with a full mipmap pyramid box-filtered as the reference's own is. Tiled and
+  levelled together are what make a plate usable for playback:
+  `ReadRegionLevel` serves an HD viewport out of a 5K frame by reading only the
+  tiles it covers at the level it needs, and neither half of that works on a
+  scanline file.
+
+  The pyramid is gated by libOpenEXR rather than by this library reading its
+  own output, on a checkerboard fixture chosen for what it can distinguish. A
+  decimated pyramid passes every structural check — right level count, right
+  sizes, readable tiles — and is useless for the one thing a pyramid is for.
+  Level 1 of a checkerboard is uniform 0.5 under a box filter and 0 or 1 under
+  point sampling; `oiiotool --selectmip 1` reports 0.5, and mutation 59
+  point-samples the reduction and dies against exactly that.
+
+### Gate
+- 271 checks, 0 failures, 0 skipped. 59 mutations, 0 mismatches.
+
 ## [1.4.27] - 2026-08-22
 
 ### Added

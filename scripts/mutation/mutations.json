@@ -2122,6 +2122,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "tiled-rgba-pyramid-decimates",
+      "codec": "core",
+      "description": "The tiled-RGBA writer point-samples each mipmap level instead of box-filtering it",
+      "spec": "A mipmap level must be a filtered reduction of the level above; ImfTiledRgbaFile's own pyramid is a 2x2 box average. Point sampling produces a pyramid with the right level count, the right level sizes and perfectly readable tiles, and is useless for the one thing a pyramid is for — a reduced level that looks like the image rather than like every second pixel of it. No structural check can tell the two apart, which is why the fixture is a checkerboard: it averages to a uniform 0.5 and point-samples to 0 or 1, and the gate asks libOpenEXR itself what level 1 holds.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/tiled_rgba.go",
+          "count": 1,
+          "old": "\t\t\t\tout[p][y*nw+x] = sum / float32(n)",
+          "new": "\t\t\t\t_ = n\n\t\t\t\tout[p][y*nw+x] = src[p][(y*2)*w+(x*2)]"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestTiledRGBAWriterRoundTrips"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestTiledRGBAWriterBuildsAPyramid"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }
