@@ -14,8 +14,10 @@
 //	-h, --help      print this message
 //	    --version   print version information
 //
-// The preview is built by box-downsampling the image's R, G and B channels to
-// the target size, then converting each linear sample to an 8-bit value with
+// The preview is built by point-sampling the image's R, G and B channels at the
+// reference's own grid — int(x*fx+0.5) with fx = (width-1)/(previewWidth-1), so
+// the first and last preview pixels land on the first and last source pixels —
+// then converting each linear sample to an 8-bit value with
 // the same tone curve the reference exrmakepreview binary uses (OpenEXR's
 // src/bin/exrmakepreview/makePreview.cpp, function gamma()), at that
 // program's default exposure of 0 f-stops (this tool has no -e flag to
@@ -286,8 +288,14 @@ func run(cfg *config) error {
 	return nil
 }
 
-// buildPreview box-downsamples an RGBA frame buffer's linear samples to an
+// buildPreview point-samples an RGBA frame buffer's linear samples into an
 // 8-bit preview no wider than requestedWidth, preserving aspect ratio.
+//
+// Point sampling rather than a box filter because that is what the reference
+// does, and a box filter is the better thumbnail: this tool box-filtered until
+// v1.4.31, which produced a nicer preview that was not exrmakepreview's. On a
+// constant image the two are identical, so the difference is invisible to any
+// flat fixture; on noise they differed on 476 of 660 bytes.
 func buildPreview(fb *exr.RGBAFrameBuffer, requestedWidth int) exr.Preview {
 	srcW, srcH := fb.Width, fb.Height
 

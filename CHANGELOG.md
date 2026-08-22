@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.32] - 2026-08-22
+
+### Changed
+- **`cmd/exrmanifest` takes several files**, as the reference does, and its
+  single-file output is now byte-identical to the reference's including the
+  "no manifest found" wording.
+
+  Its multi-file output deliberately is not. Checking what the reference
+  actually does — rather than assuming — turned up that it prints no filename
+  at all, even when given several files, so its own multi-file output cannot
+  say which result belongs to which file. Ours prints a path header there. That
+  is the only intentional divergence in these tools, and the gate asserts both
+  halves of it: byte parity for one file, disambiguation for several. If the
+  reference ever starts disambiguating, that check is what notices.
+
+  It also matches the reference's abort-on-first-unreadable-file behaviour,
+  including the exit code and the point at which it stops.
+
+### Fixed
+- The `exrmakepreview` doc comments still said the preview was box-downsampled,
+  which stopped being true in v1.4.31 when the sampling grid changed to match
+  the reference. Both occurrences corrected, with the reason recorded: point
+  sampling produces a worse thumbnail than a box filter and is what the tool
+  this command is named after does.
+
+### Gate
+- 277 checks, 0 failures, 0 skipped.
+
 ## [1.4.31] - 2026-08-22
 
 ### Fixed

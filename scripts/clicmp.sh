@@ -120,4 +120,28 @@ else
 	fails=$((fails + 1))
 fi
 
+# Single-file output is byte-identical to the reference's, including the
+# not-found wording. Multi-file deliberately is not: the reference prints no
+# filename at all, even for several files, so its own multi-file output cannot
+# say which result belongs to which file. Ours prints a path header there. That
+# is a divergence on purpose and the only one in these tools, so it is asserted
+# rather than left to be discovered — if the reference ever starts
+# disambiguating, this check is what notices.
+oiiotool --pattern constant:color=0.1 8x8 1 -d half -o "$WORK/m1.exr" >/dev/null 2>&1
+a=$("$WORK/exrmanifest" "$WORK/m1.exr" 2>&1)
+b=$(exrmanifest "$WORK/m1.exr" 2>&1)
+if [ "$a" = "$b" ]; then
+	echo "ok: exrmanifest single-file output is byte-identical to the reference's"
+else
+	echo "differ: exrmanifest single-file — ours [$a] reference [$b]"
+	fails=$((fails + 1))
+fi
+multi=$("$WORK/exrmanifest" "$WORK/m1.exr" "$WORK/m1.exr" 2>&1 | grep -c "m1.exr:")
+if [ "$multi" = "2" ]; then
+	echo "ok: exrmanifest attributes each result to its file when given several, which the reference does not do"
+else
+	echo "differ: exrmanifest multi-file printed $multi path headers, want 2"
+	fails=$((fails + 1))
+fi
+
 exit $((fails > 0))
