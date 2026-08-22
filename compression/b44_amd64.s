@@ -219,3 +219,93 @@ TEXT ·fromOrderedSIMD(SB), NOSPLIT, $0-16
 	MOVOU X7, 16(DI)
 
 	RET
+
+// func shiftRoundSIMD(d *[16]uint16, t *[16]uint16, tMax uint16, shift uint)
+//
+// d[i] = (x + a + ((x >> shiftP1) & 1)) >> shiftP1, where x = (tMax - t[i]) << 1,
+// a = (1 << shift) - 1 and shiftP1 = shift + 1.
+//
+// THE WHOLE POINT OF THIS ROUTINE IS THE LANE WIDTH. The version removed in
+// v1.4.2 did this arithmetic in 16-bit lanes (PSUBW/PADDW/PSRLW), so
+// (tMax - t[i]) << 1 wrapped at 65536 for any block whose ordered range
+// exceeded 32767 — non-conforming B44 on amd64 only, invisible to a gate that
+// ran on arm64. The reference does it in int (ImfB44Compressor.cpp), so every
+// lane here is 32 bits wide and the intermediate cannot wrap: tMax is the
+// block maximum, so the difference is in [0, 65535], x is in [0, 131070], and
+// the result is in [0, 65535].
+//
+// Packing back to 16 bits is where that range bites again. PACKSSDW saturates
+// at 32767, which would clamp exactly the wide blocks this rewrite exists to
+// fix, and PACKUSDW is SSE4.1 — not in amd64's SSE2 baseline. So each lane is
+// biased down by 0x8000 into signed range before PACKSSDW and XORed back
+// after, which is exact for the full unsigned 16-bit range on plain SSE2.
+TEXT ·shiftRoundSIMD(SB), NOSPLIT, $0-32
+	MOVQ    d+0(FP), DI
+	MOVQ    t+8(FP), SI
+	MOVWLZX tMax+16(FP), AX
+	MOVQ    shift+24(FP), CX
+
+	MOVQ $1, BX
+	SHLQ CX, BX                 // BX = 1 << shift
+	DECQ BX                     // BX = a
+	INCQ CX                     // CX = shiftP1
+
+	MOVD  AX, X0
+	PSHUFD $0, X0, X0           // X0 = tMax in each dword
+	MOVD  BX, X1
+	PSHUFD $0, X1, X1           // X1 = a in each dword
+	MOVQ  CX, X2                // X2 = shiftP1, the shift count for PSRLL
+
+	MOVL  $1, DX
+	MOVD  DX, X3
+	PSHUFD $0, X3, X3           // X3 = 1 in each dword
+
+	MOVL  $0x8000, DX
+	MOVD  DX, X4
+	PSHUFD $0, X4, X4           // X4 = 0x8000 in each dword (pack bias)
+
+	MOVOU b44_const_8000<>(SB), X11 // X11 = 0x8000 in each word (unbias)
+
+	PXOR X5, X5
+
+	MOVQ $0, R8                 // byte offset: 0 then 16
+
+loop:
+	MOVOU (SI)(R8*1), X6
+	MOVOU X6, X7
+	PUNPCKLWL X5, X6            // low 4 words  -> dwords
+	PUNPCKHWL X5, X7            // high 4 words -> dwords
+
+	// Low half.
+	MOVOU X0, X8
+	PSUBL X6, X8                // tMax - t
+	PSLLL $1, X8                // x
+	MOVOU X8, X9
+	PSRLL X2, X9
+	PAND  X3, X9                // (x >> shiftP1) & 1
+	PADDL X1, X8                // x + a
+	PADDL X9, X8                // + the rounding bit
+	PSRLL X2, X8                // >> shiftP1
+	PSUBL X4, X8                // bias into signed range
+
+	// High half.
+	MOVOU X0, X10
+	PSUBL X7, X10
+	PSLLL $1, X10
+	MOVOU X10, X9
+	PSRLL X2, X9
+	PAND  X3, X9
+	PADDL X1, X10
+	PADDL X9, X10
+	PSRLL X2, X10
+	PSUBL X4, X10
+
+	PACKSSLW X10, X8            // X8 = [low 4 | high 4] as biased words
+	PXOR  X11, X8               // remove the bias
+	MOVOU X8, (DI)(R8*1)
+
+	ADDQ $16, R8
+	CMPQ R8, $32
+	JLT  loop
+
+	RET

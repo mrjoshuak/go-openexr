@@ -602,16 +602,33 @@ type at all, and an unknown type is preserved as raw bytes byte-for-byte
 a wrong attribute name, an invented payload — were wrong; the measured state is
 absent-but-preserved, and implementing it lives in the features item above.
 
-### Restore a vectorised B44 pack
+### ~~Restore a vectorised B44 pack~~ — 32-bit lanes, and the narrowing step was the trap
 
-The SSE2 inner loop was removed in v1.4.2 because it computed in 16-bit lanes
-what the reference computes in `int`, wrapping for wide-range blocks and
-producing non-conforming output on amd64 only. amd64 now uses the same scalar
-path as arm64, which costs roughly the 23% B44 encode win the assembly bought.
+`shiftRoundSIMD` is SSE2 again, computing in 32-bit lanes what the removed
+routine computed in 16, which is what the reference does in `int`. All three
+completion conditions are met: byte-identical to `refPackB44` over the
+spec-vector corpus, and verified by running the suite under GOARCH=amd64 rather
+than by inspection — the whole suite, not only the B44 tests.
 
-Done when a vector implementation widens to 32-bit lanes, is byte-identical to
-`refPackB44` over the spec-vector corpus, and is verified by running the suite
-under that GOARCH rather than by inspection.
+The interesting part was not the arithmetic but the narrowing. `PACKSSDW`
+saturates at 32767, so the obvious pack would have clamped exactly the wide
+blocks this rewrite exists to serve — the same class of defect as the original,
+one instruction further along — and `PACKUSDW` is SSE4.1, outside amd64's SSE2
+baseline. Each lane is biased into signed range before packing and XORed back
+after, which is exact across the full unsigned 16-bit range on plain SSE2.
+Mutation 56 removes that bias, and **the pre-existing B44 round-trip and
+spec-vector tests survive it** — their blocks are too narrow to saturate. Only
+the new lane-width test, whose fixtures span the range that used to wrap, dies.
+
+Measured on the same machine (Rosetta, so directional rather than native):
+`BenchmarkPackB44` 271.8 to 202.9 ns/op, a 25% saving, and `BenchmarkB44Compress`
+182.8 to 213.4 MB/s. The item estimated 23%.
+
+The mutation harness gained something permanent here too: a test may now name a
+`goarch`. Architecture-specific assembly is otherwise invisible to it — a
+mutation applied to `b44_amd64.s` changes nothing an arm64 test run can see,
+and would have been reported as survived-by-everything rather than as
+not-built.
 
 ### Performance
 

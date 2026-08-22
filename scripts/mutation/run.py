@@ -139,17 +139,29 @@ RUN_RE = re.compile(r"^=== RUN\s+(\S+)", re.M)
 RESULT_RE = re.compile(r"^\s*--- (PASS|FAIL|SKIP):\s+(\S+)", re.M)
 
 
-def run_test(pkg, name, timeout=300):
+def run_test(pkg, name, timeout=300, goarch=None):
     """Run one test. Returns (status, detail) where status is
-    pass | fail | skip | notfound | buildfail."""
+    pass | fail | skip | notfound | buildfail.
+
+    goarch runs the test under a different GOARCH. Architecture-specific
+    assembly is invisible to a harness that only builds the host's: a mutation
+    applied to b44_amd64.s changes nothing an arm64 test run can see, and would
+    be reported as survived-by-everything rather than as not-built. A test
+    listed with a goarch runs there instead, which on a machine that cannot
+    execute that architecture natively means an emulator, and without one the
+    run is reported as a build failure rather than a pass."""
     cmd = [
         "go", "test", pkg,
         "-run", f"^{name}$",
         "-count=1", "-v",
         f"-timeout={timeout}s",
     ]
+    env = None
+    if goarch:
+        env = dict(os.environ, GOARCH=goarch)
     proc = subprocess.run(
-        cmd, cwd=REPO, capture_output=True, text=True, timeout=timeout + 60
+        cmd, cwd=REPO, capture_output=True, text=True, timeout=timeout + 60,
+        env=env,
     )
     out = proc.stdout + proc.stderr
     if "build failed" in out or "cannot use" in out or "[build failed]" in out:
@@ -222,7 +234,7 @@ def main():
         saved = apply_mutation(m)
         try:
             for phase, t in entries:
-                status, detail = run_test(t["pkg"], t["run"])
+                status, detail = run_test(t["pkg"], t["run"], goarch=t.get("goarch"))
                 killed = status in ("fail", "buildfail")
                 rows.append({
                     "mutation": m["id"],

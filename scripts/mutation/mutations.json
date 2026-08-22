@@ -2006,6 +2006,56 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "b44-pack-saturates-wide-blocks",
+      "codec": "B44",
+      "description": "The vectorised B44 pack packs 32-bit lanes with PACKSSDW and no bias, saturating anything above 32767",
+      "spec": "ImfB44Compressor.cpp computes (tMax - t[i]) << 1 in int: for a block whose ordered range exceeds 32767 the intermediate passes 65536 and the result still occupies the full unsigned 16-bit range. The v1.4.2 defect was doing this in 16-bit lanes, which wrapped; the trap in rewriting it for SSE2 is the narrowing step, because PACKSSDW saturates at 32767 and PACKUSDW is SSE4.1, outside amd64's SSE2 baseline. This mutation removes the bias-into-signed-range that makes the plain-SSE2 pack exact, which clamps exactly the wide blocks the rewrite exists to serve. It is an amd64-only defect, so its tests run under GOARCH=amd64 — on arm64 the mutated file is not compiled at all and every test would report survived for the wrong reason.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/b44_amd64.s",
+          "count": 1,
+          "old": "\tPSUBL X4, X8                // bias into signed range",
+          "new": "\t// mutation: no bias into signed range"
+        },
+        {
+          "file": "compression/b44_amd64.s",
+          "count": 1,
+          "old": "\tPSUBL X4, X10\n\n\tPACKSSLW",
+          "new": "\t// mutation: no bias into signed range (high half)\n\n\tPACKSSLW"
+        },
+        {
+          "file": "compression/b44_amd64.s",
+          "count": 1,
+          "old": "\tPXOR  X11, X8               // remove the bias",
+          "new": "\t// mutation: no unbias"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestB44RoundtripSimple",
+          "goarch": "amd64"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPackB44MatchesSpecVector",
+          "goarch": "amd64"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestShiftRoundSIMDMatchesReferenceWidth",
+          "goarch": "amd64"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

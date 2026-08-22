@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.24] - 2026-08-22
+
+### Added
+- **The vectorised B44 pack is back**, in 32-bit lanes. `shiftRoundSIMD` was
+  removed from the amd64 build in v1.4.2 for computing in 16-bit lanes what
+  ImfB44Compressor.cpp computes in `int`: `(tMax - t[i]) << 1` wrapped at 65536
+  for any block whose ordered range exceeded 32767, so amd64 produced
+  non-conforming B44 for wide blocks and the arm64-only gate never saw it.
+
+  The arithmetic was the easy half. The trap was the narrowing step:
+  `PACKSSDW` saturates at 32767, which would have clamped exactly the wide
+  blocks the rewrite exists to serve — the same defect one instruction further
+  along — and `PACKUSDW` is SSE4.1, outside amd64's SSE2 baseline. Each lane is
+  biased into signed range before packing and XORed back after, exact across
+  the full unsigned 16-bit range on plain SSE2.
+
+  Measured, Rosetta rather than native so directional: `BenchmarkPackB44`
+  271.8 to 202.9 ns/op (25%), `BenchmarkB44Compress` 182.8 to 213.4 MB/s.
+
+- **The mutation harness can pin a test to a GOARCH.** Architecture-specific
+  assembly was invisible to it: a mutation applied to `b44_amd64.s` changes
+  nothing an arm64 test run can see, and the harness would have called that
+  survived-by-everything rather than not-built. Mutation 56 removes the pack
+  bias and runs under `GOARCH=amd64`; the pre-existing B44 round-trip and
+  spec-vector tests survive it, because their blocks are too narrow to
+  saturate, and only the new lane-width test dies.
+
+### Gate
+- 269 checks, 0 failures, 0 skipped. The new line reports by architecture
+  rather than claiming everywhere: where amd64 binaries cannot be executed it
+  says so and defers to the gate's amd64 job.
+
 ## [1.4.23] - 2026-08-22
 
 ### Added

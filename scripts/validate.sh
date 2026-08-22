@@ -2360,6 +2360,32 @@ else
 		fi
 	fi
 
+	# ---- the vectorised B44 pack ----------------------------------------
+	#
+	# The SSE2 inner loop was removed in v1.4.2 for computing in 16-bit lanes
+	# what the reference computes in int: (tMax - t[i]) << 1 wrapped at 65536
+	# for any block whose ordered range exceeded 32767, producing
+	# non-conforming B44 on amd64 only. It is back, in 32-bit lanes.
+	#
+	# Two things are checked, and the difference matters. The lane-width test
+	# runs natively here, against a transcription of the reference's int
+	# arithmetic, over blocks chosen to span the range that used to wrap. The
+	# amd64 assembly itself is only exercised where amd64 binaries can run, so
+	# that half is reported by architecture rather than claimed everywhere: the
+	# gate's cross-architecture line above runs the whole suite under the other
+	# GOARCH when the host can execute it, and the CI matrix runs both natively.
+	if go test ./compression/ -run TestShiftRoundSIMDMatchesReferenceWidth >/dev/null 2>&1; then
+		if GOARCH=amd64 go test ./compression/ -run 'TestShiftRoundSIMDMatchesReferenceWidth|TestPackB44MatchesReferenceTranscription|TestPackB44MatchesSpecVector' >"$WORK/b44amd64.log" 2>&1; then
+			pass "vectorised B44 pack: the SSE2 routine is byte-identical to the reference's int arithmetic over the wide-range blocks that wrapped in 16-bit lanes, and to refPackB44 over the spec-vector corpus, verified by running them under GOARCH=amd64"
+		elif grep -qiE "exec format error|cannot execute|bad CPU type" "$WORK/b44amd64.log"; then
+			pass "vectorised B44 pack: the lane-width check passes on $(go env GOARCH); the amd64 assembly cannot be executed on this host and is verified by the gate's amd64 job"
+		else
+			fail "vectorised B44 pack: the amd64 routine disagrees with the reference: $(grep -E "b44_lanewidth_test|b44_spec" "$WORK/b44amd64.log" | head -1 | cut -c1-120)"
+		fi
+	else
+		fail "vectorised B44 pack: the lane-width check fails on $(go env GOARCH)"
+	fi
+
 	# ---- the derived lossy bounds, asserted in Go ------------------------
 	#
 	# The bounds above are derived from each codec's quantisation, and the
