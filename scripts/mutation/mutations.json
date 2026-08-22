@@ -1381,7 +1381,7 @@
       "existing_tests": [
         {
           "pkg": "./compression/",
-          "run": "TestHTJ2KRoundTripFloat"
+          "run": "TestHTJ2KCompressDecompressRoundtrip"
         }
       ],
       "added_tests": [
@@ -1498,7 +1498,7 @@
       "existing_tests": [
         {
           "pkg": "./exr/",
-          "run": "TestAttributeRoundTrip"
+          "run": "TestAttributeReadWrite"
         }
       ],
       "added_tests": [
@@ -1529,7 +1529,7 @@
       "existing_tests": [
         {
           "pkg": "./exr/",
-          "run": "TestAttributeRoundTrip"
+          "run": "TestAttributeReadWrite"
         }
       ],
       "added_tests": [
@@ -1814,7 +1814,7 @@
       "existing_tests": [
         {
           "pkg": "./exr/",
-          "run": "TestCompositeDeepScanLine"
+          "run": "TestCompositeDeepScanLineBasics"
         }
       ],
       "added_tests": [
@@ -1845,7 +1845,7 @@
       "existing_tests": [
         {
           "pkg": "./exr/",
-          "run": "TestCompositeDeepScanLine"
+          "run": "TestCompositeDeepScanLineBasics"
         }
       ],
       "added_tests": [
@@ -1962,7 +1962,7 @@
       "existing_tests": [
         {
           "pkg": "./exr/",
-          "run": "TestAttributeRoundTrip"
+          "run": "TestAttributeReadWrite"
         }
       ],
       "added_tests": [
@@ -1980,7 +1980,7 @@
       "id": "b44-decode-bias-halved",
       "codec": "B44",
       "description": "The B44 decoder reconstructs differences around half the bias the format defines",
-      "spec": "B44 stores each 4x4 block's samples as running 6-bit differences biased by 0x20 before shifting (ImfB44Compressor: the encoder adds the bias, the decoder subtracts 0x20 << shift). Halving the decode-side bias offsets every reconstructed sample by 0x10 << shift half codes — up to 0.125 of full scale at shift 4, four times the derived 2^-5 bound. The expectation was first written as existing:killed on the assumption that an asymmetric decode error this large could not survive a round trip. It survives: the pre-existing round-trip tests compare with a fitted tolerance of 0.1, wide enough to pass a quarter-bias reconstruction on their gentle fixture. That is the Later item's thesis measured in one line — a tolerance fitted to observed error follows a regression downhill, and the derived 2^-5 ceiling is the only test here that stands still and dies.",
+      "spec": "B44 stores each 4x4 block's samples as running 6-bit differences biased by 0x20 before shifting (ImfB44Compressor: the encoder adds the bias, the decoder subtracts 0x20 << shift). Halving the decode-side bias offsets every reconstructed sample by 0x10 << shift half codes, up to 0.125 of full scale at shift 4 — four times the derived 2^-5 bound. The two pre-existing round-trip tests split on it, which is the point worth recording: TestB44RoundtripSimple SURVIVES, because its tolerance is a fitted 0.1 wide enough to pass a quarter-bias reconstruction, while TestB44RoundtripVaried catches it. v1.4.23 claimed the pre-existing tests survived it outright; that claim came from a manifest entry naming TestB44Roundtrip, which does not exist, so the test never ran and notfound read as survived. The harness verifies every test name against the source now, and v1.4.26 corrects the claim.",
       "symmetric": false,
       "edits": [
         {
@@ -1993,7 +1993,11 @@
       "existing_tests": [
         {
           "pkg": "./compression/",
-          "run": "TestB44Roundtrip"
+          "run": "TestB44RoundtripSimple"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestB44RoundtripVaried"
         }
       ],
       "added_tests": [
@@ -2004,7 +2008,7 @@
       ],
       "expect": {
         "added": "killed",
-        "existing": "survived"
+        "existing": "killed"
       }
     },
     {
@@ -2050,6 +2054,37 @@
           "pkg": "./compression/",
           "run": "TestShiftRoundSIMDMatchesReferenceWidth",
           "goarch": "amd64"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "rgba-reader-drops-the-window-origin",
+      "codec": "core",
+      "description": "The RGBA convenience reader allocates its slices at (0,0) instead of the data window's origin, as it did until v1.4.26",
+      "spec": "A frame buffer is addressed in the data window's own coordinates. A file whose window starts away from the origin — an ordinary cropped render — needs slices that say where their first pixel lives, and an image whose bounds are the window. Without the origin the reader cannot serve a crop window at all: it refused every one, loudly and accurately, but refused. This is the simplest reading API in the package and therefore the one a caller reaches for first, so the gap was the most likely on the features list to be met in practice.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/image.go",
+          "count": 1,
+          "old": "\t\tsl.OriginX = int(dwMin.X)\n\t\tsl.OriginY = int(dwMin.Y)",
+          "new": "\t\tsl.OriginX = 0\n\t\tsl.OriginY = 0"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestDecodeAndEncode"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestRGBAReaderHandlesACropWindow"
         }
       ],
       "expect": {

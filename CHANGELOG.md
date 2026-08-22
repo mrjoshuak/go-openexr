@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.26] - 2026-08-22
+
+### Fixed
+- **The mutation harness accepted tests that do not exist**, and counted them as
+  evidence. `go test -run ^TestThatIsNotThere$` runs nothing and exits 0; the
+  harness read that as notfound, notfound is not killed, and not-killed is
+  reported as "the pre-existing tests survived this defect" — the exact claim
+  the harness exists to make, asserted from a test that never ran.
+
+  Six manifest entries were in that state, including `TestB44Roundtrip` from
+  v1.4.23 and `TestDecodeRGBA` from this release's own first draft. Every test
+  name is now verified against the source before any mutation is applied, and a
+  notfound at run time aborts instead of scoring. The check understands the
+  `-run` patterns the manifest legitimately uses: alternation, a trailing `$`,
+  and subtest paths.
+
+- **A claim in v1.4.23 was wrong and is corrected here.** That entry said the
+  pre-existing B44 round-trip tests survive a halved decoder bias. Repointed at
+  tests that exist, they split: `TestB44RoundtripSimple` survives, its fitted
+  0.1 tolerance being wide enough to pass a quarter-bias reconstruction, and
+  `TestB44RoundtripVaried` catches it. The narrower statement still holds — a
+  fitted tolerance can be wide enough to miss a real defect — but "only the
+  derived ceiling dies" was not true, and it was not true because of the very
+  defect this release fixes.
+
+### Added
+- **The RGBA convenience reader honours a data window that does not start at
+  the origin.** A cropped render is ordinary in VFX and `RGBAInputFile` is the
+  simplest reading API here, so it is the one a caller reaches for first; until
+  now it refused every such file. It refused loudly and accurately, which is
+  why this was a features-list gap rather than a defect, but it refused. The
+  slices carry the window's origin now and the returned image's `Bounds()` is
+  the data window, so a caller compositing a crop back into a full frame knows
+  where it goes. A file at origin (0,0) is unaffected in every respect.
+- Mutation 57 zeroes that origin again; `TestDecodeAndEncode` survives it and
+  `TestRGBAReaderHandlesACropWindow` kills it.
+
+### Gate
+- 270 checks, 0 failures, 0 skipped. 57 mutations, 0 mismatches, every named
+  test verified to exist.
+
 ## [1.4.25] - 2026-08-22
 
 ### Added

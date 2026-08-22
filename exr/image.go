@@ -243,7 +243,16 @@ func (r *RGBAInputFile) ReadRGBA() (*RGBAImage, error) {
 	width := r.Width()
 	height := r.Height()
 
-	img := NewRGBAImage(image.Rect(0, 0, width, height))
+	// The image covers the data window in the window's own coordinates. For a
+	// file whose window starts at the origin — almost all of them — this is
+	// image.Rect(0, 0, width, height) exactly as before. For a crop window it
+	// is the rectangle the file actually describes, which is what makes the
+	// samples locatable: a caller compositing a cropped render back into a
+	// full frame needs to know where it goes, and Bounds() is where Go says to
+	// put that.
+	dwMin := r.dw.Min
+	img := NewRGBAImage(image.Rect(int(dwMin.X), int(dwMin.Y),
+		int(dwMin.X)+width, int(dwMin.Y)+height))
 
 	// Create frame buffer
 	fb := NewFrameBuffer()
@@ -275,17 +284,29 @@ func (r *RGBAInputFile) ReadRGBA() (*RGBAImage, error) {
 		aData[i+3] = byte(bits >> 24)
 	}
 
+	// A frame buffer is addressed in the data window's own coordinates, so a
+	// slice for a cropped render has to say where its first pixel lives.
+	// Without this the reader refused every non-zero window outright — loudly,
+	// with an accurate message, but refusing all the same, and a crop window
+	// is ordinary in VFX while this is the simplest reading API in the
+	// package. Origin (0,0) leaves these slices identical to what they were.
+	setSlice := func(name string, data []byte) {
+		sl := NewSlice(PixelTypeFloat, data, width, height)
+		sl.OriginX = int(dwMin.X)
+		sl.OriginY = int(dwMin.Y)
+		fb.Set(name, sl)
+	}
 	if rChan != "" {
-		fb.Set(rChan, NewSlice(PixelTypeFloat, rData, width, height))
+		setSlice(rChan, rData)
 	}
 	if gChan != "" {
-		fb.Set(gChan, NewSlice(PixelTypeFloat, gData, width, height))
+		setSlice(gChan, gData)
 	}
 	if bChan != "" {
-		fb.Set(bChan, NewSlice(PixelTypeFloat, bData, width, height))
+		setSlice(bChan, bData)
 	}
 	if aChan != "" {
-		fb.Set(aChan, NewSlice(PixelTypeFloat, aData, width, height))
+		setSlice(aChan, aData)
 	}
 
 	// Read using appropriate reader
@@ -317,30 +338,25 @@ func (r *RGBAInputFile) ReadRGBA() (*RGBAImage, error) {
 		}
 	}
 
-	// Convert frame buffer to RGBAImage
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
+	// Convert frame buffer to RGBAImage. Both the slice accessors and
+	// SetRGBA take window-absolute coordinates, as every accessor in this
+	// package does, so the loop walks the window rather than 0..width.
+	rSlice, gSlice, bSlice, aSlice := fb.Get(rChan), fb.Get(gChan), fb.Get(bChan), fb.Get(aChan)
+	for y := int(dwMin.Y); y < int(dwMin.Y)+height; y++ {
+		for x := int(dwMin.X); x < int(dwMin.X)+width; x++ {
 			var rv, gv, bv, av float32
 
-			if rChan != "" {
-				if slice := fb.Get(rChan); slice != nil {
-					rv = slice.GetFloat32(x, y)
-				}
+			if rChan != "" && rSlice != nil {
+				rv = rSlice.GetFloat32(x, y)
 			}
-			if gChan != "" {
-				if slice := fb.Get(gChan); slice != nil {
-					gv = slice.GetFloat32(x, y)
-				}
+			if gChan != "" && gSlice != nil {
+				gv = gSlice.GetFloat32(x, y)
 			}
-			if bChan != "" {
-				if slice := fb.Get(bChan); slice != nil {
-					bv = slice.GetFloat32(x, y)
-				}
+			if bChan != "" && bSlice != nil {
+				bv = bSlice.GetFloat32(x, y)
 			}
-			if aChan != "" {
-				if slice := fb.Get(aChan); slice != nil {
-					av = slice.GetFloat32(x, y)
-				}
+			if aChan != "" && aSlice != nil {
+				av = aSlice.GetFloat32(x, y)
 			} else {
 				av = 1.0
 			}

@@ -483,11 +483,14 @@ code should know it.
 **Command-line tools.** The reference ships `exrstdattr`, `exrmakepreview` and
 `exrmanifest`; this repository has no equivalent.
 
-**The RGBA convenience reader refuses a non-zero data window origin.** A crop
-window is ordinary in VFX, so this will bite anyone reaching for the simplest
-API first. It refuses rather than misreading, which is why it is here rather
-than in the defect list, but it is the item on this page most likely to be hit
-in practice.
+~~**The RGBA convenience reader refuses a non-zero data window origin.**~~ Fixed
+in v1.4.26. The refusal was real and was measured before being fixed — "frame
+buffer does not cover the requested pixels", from the frame buffer rather than
+from anything downstream, which is why this sat here rather than in the defect
+list. The slices carry the data window's origin now and the returned image's
+`Bounds()` is the window, so a cropped render composites back where it belongs;
+a file at origin (0,0) is unaffected. Mutation 57 zeroes the origin again and
+is killed only by the crop-window test.
 
 **The ID manifest is absent, not wrong.** Two audit passes disagreed on whether
 the attribute name was wrong or only the payload invented; measured, both were
@@ -564,11 +567,18 @@ adding them measured the item's own thesis. The derived bounds are now asserted
 in Go (`TestB44ErrorWithinDerivedBound`, `TestDWAErrorWithinDerivedBound`, worst
 observed 0.00195 and 0.00488 against ceilings of 0.03125 and 0.1 — the headroom
 is stated, not hidden). Mutation 55 halves the B44 decoder's bias, offsetting
-every sample by up to four times the derived bound, and **the pre-existing
-round-trip tests survive it**: their tolerance is a fitted 0.1, wide enough to
-pass a quarter-bias reconstruction. Only the derived ceiling dies. A fitted
-tolerance follows a regression downhill; a derived one stands still — measured,
-in one mutation.
+every sample by up to four times the derived bound.
+
+**This paragraph claimed more than it had, and v1.4.26 corrects it.** It said
+the pre-existing round-trip tests survived that mutation. They split:
+`TestB44RoundtripSimple` survives, its fitted 0.1 tolerance being wide enough to
+pass a quarter-bias reconstruction, and `TestB44RoundtripVaried` catches it. The
+original claim came from a manifest entry naming `TestB44Roundtrip`, which does
+not exist — the harness ran no test, reported notfound, and notfound was not
+killed, so an absent test certified the conclusion. The harness verifies every
+name against the source now, and that check found five more entries in the same
+state. The narrower true statement still holds: a fitted tolerance can be wide
+enough to miss a real defect, and a derived ceiling does not move.
 
 Also fixed on the way: the first version of the new fixture was a gentle ramp
 that B44 reproduced with zero error, because every block fitted its differences
