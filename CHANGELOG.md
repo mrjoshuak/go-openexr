@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.21] - 2026-08-20
+
+First item from the Later list: header validation now enforces the reference's
+own boundary, closing the last known way this library could write a file
+libOpenEXR refuses.
+
+### Fixed
+- **`Validate()` accepted headers the reference rejects.** A pixelAspectRatio
+  of zero, negative, NaN or +Inf, an empty display window, or a negative
+  screenWindowWidth each make libOpenEXR refuse the whole file with "Unable to
+  open ... for read" — measured by writing every violation and handing it over,
+  not read out of the reference's source. `Validate()` checked none of them, so
+  a file carrying any was written happily and failed loudly at the far end of
+  somebody's pipeline instead of at the write that caused it.
+
+  The measurement also corrected the record in both directions: the audit's
+  note missed the negative screenWindowWidth entirely, and the reference
+  *accepts* a screenWindowWidth of zero and of NaN — so those are deliberately
+  not refused, and the test asserts the acceptances as firmly as the refusals.
+  Refusing more than the reference is its own divergence. NaN falls out
+  naturally: it compares false against zero, so the negative check passes it
+  exactly as the reference's does.
+
+### Gate
+- 265 checks, 0 failures, 0 skipped. The violating files are built byte by byte
+  by `scripts/badheadergen.py` — this library refuses to write them now, which
+  is the point — and the reference is asked about each directly, control file
+  first. The control matters: the first version of the builder packed its
+  attribute sizes big-endian, and every file it made, violations and control
+  alike, was refused for that rather than for the violation. A refusal check
+  whose control is also refused proves nothing.
+- Mutation 53, `validate-accepts-what-reference-refuses`, disables all three
+  bounds. The pre-existing `TestHeaderValidate` survives it.
+
 ## [1.4.20] - 2026-08-20
 
 The gate and the mutation harness now run in CI, which is what "green CI" was

@@ -494,12 +494,17 @@ disagreed on whether the attribute name is wrong or only the payload is
 invented; either way a manifest written here is not one the reference reads,
 and one the reference wrote is not one this library understands.
 
-**Header validation is looser than the reference's.** `Validate()` does not
-require `pixelAspectRatio > 0` or a non-empty display window, both of which
-make libOpenEXR refuse a file. So this library can write a header the reference
-rejects. That is closer to a defect than the rest of this section, and if it
-turns out to sit inside the header-parsing work already under way it should be
-fixed there instead of waiting.
+~~**Header validation is looser than the reference's.**~~ Fixed in v1.4.21, and
+the boundary was measured rather than taken from this paragraph, which had it
+both incomplete and slightly wrong. The reference refuses a pixelAspectRatio of
+zero, negative, NaN or +Inf, an empty display window, and a negative
+screenWindowWidth — the last of which this paragraph missed — and it *accepts* a
+screenWindowWidth of zero and of NaN, so refusing those would have been a
+divergence of its own. `Validate()` now refuses exactly the reference's set,
+gated with hand-built violating files the reference is asked about directly,
+control first: the first builder packed its attribute sizes big-endian and every
+file it made was refused for that instead, which is what a vacuous refusal
+check looks like.
 
 Done when each of these is either implemented and gated against the reference,
 or recorded here with a stated reason for not doing it — the C core API being

@@ -2360,6 +2360,57 @@ else
 		fi
 	fi
 
+	# ---- header validation, against the reference's boundary -------------
+	#
+	# Validate() accepted a pixelAspectRatio of zero and an empty display
+	# window, so this library could write a file libOpenEXR refuses outright
+	# with "Unable to open ... for read" — a loud failure, but at the far end
+	# of somebody's pipeline instead of at the write that caused it.
+	#
+	# The boundary asserted here is the reference's, established by handing it
+	# each value in a file: it refuses pixelAspectRatio zero, negative, NaN and
+	# +Inf, an empty display window, and a negative screenWindowWidth — and it
+	# ACCEPTS a screenWindowWidth of zero and of NaN, so those must not be
+	# refused either. This library cannot write the violating files any more,
+	# which is the point, so scripts/badheadergen.py builds them byte by byte
+	# and the reference is asked directly. The control file comes first because
+	# a builder whose control is refused proves nothing — the first version of
+	# this builder packed its attribute sizes big-endian and every file it
+	# made, violations and control alike, was refused for that instead.
+	if [ ! -x "$PARTDUMP" ]; then
+		skip "header validation: exrpartdump could not be built against the reference"
+	else
+		BH="$WORK/badheader"
+		mkdir -p "$BH"
+		hv_fail=0
+		if ! python3 scripts/badheadergen.py "$BH/none.exr" none >/dev/null 2>&1 ||
+			! "$PARTDUMP" "$BH/none.exr" >/dev/null 2>&1; then
+			fail "header validation: the reference refuses the builder's control file; every refusal below would be vacuous"
+			hv_fail=1
+		fi
+		if [ "$hv_fail" = "0" ]; then
+			for v in par_zero par_negative par_nan par_inf display_empty screenww_negative; do
+				python3 scripts/badheadergen.py "$BH/$v.exr" "$v" >/dev/null 2>&1
+				if "$PARTDUMP" "$BH/$v.exr" >/dev/null 2>&1; then
+					fail "header validation: the reference reads a $v file; the boundary asserted by Validate() is not the reference's"
+					hv_fail=1
+				fi
+			done
+			python3 scripts/badheadergen.py "$BH/screenww_zero.exr" screenww_zero >/dev/null 2>&1
+			if ! "$PARTDUMP" "$BH/screenww_zero.exr" >/dev/null 2>&1; then
+				fail "header validation: the reference refuses a zero screenWindowWidth; the accept side of the boundary has moved"
+				hv_fail=1
+			fi
+		fi
+		if [ "$hv_fail" = "0" ]; then
+			if go test ./exr/ -run TestValidateMatchesTheReferenceBoundary >/dev/null 2>&1; then
+				pass "header validation: Validate() refuses exactly what the reference refuses — pixelAspectRatio zero, negative, NaN or +Inf, an empty display window, a negative screenWindowWidth — and accepts the zero and NaN screenWindowWidth the reference accepts"
+			else
+				fail "header validation: the boundary test fails; Validate() and the reference disagree"
+			fi
+		fi
+	fi
+
 	# ---- header attributes, against the reference ------------------------
 	#
 	# The gate had never asked the reference what it makes of a header this

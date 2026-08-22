@@ -3,6 +3,7 @@ package exr
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 
 	"github.com/mrjoshuak/go-openexr/compression"
@@ -47,6 +48,9 @@ var (
 	ErrMissingRequiredAttribute = errors.New("exr: missing required attribute")
 	ErrInvalidHeader            = errors.New("exr: invalid header")
 	ErrEmptyDataWindow          = errors.New("exr: data window is empty")
+	ErrEmptyDisplayWindow       = errors.New("exr: display window is empty")
+	ErrInvalidPixelAspectRatio  = errors.New("exr: pixelAspectRatio must be a positive finite number")
+	ErrNegativeScreenWindow     = errors.New("exr: screenWindowWidth must not be negative")
 	ErrNoChannels               = errors.New("exr: no channels defined")
 
 	// ErrTiledSubsampling reports a tiled header carrying a channel whose x or
@@ -447,6 +451,25 @@ func (h *Header) Validate() error {
 	dw := h.DataWindow()
 	if dw.IsEmpty() {
 		return ErrEmptyDataWindow
+	}
+
+	// The bounds below are the reference's, established by writing each
+	// violation and handing the file to libOpenEXR 3.4.14. It refuses a
+	// pixelAspectRatio of zero, negative, NaN or +Inf, an empty display
+	// window, and a negative screenWindowWidth — every one with "Unable to
+	// open ... for read", so a file this library wrote with any of them was
+	// unreadable by everything else. It accepts a screenWindowWidth of zero and of NaN,
+	// which is why neither is refused here: matching the reference means
+	// refusing no more than it does, too. (NaN compares false against zero,
+	// so the negative check passes NaN exactly as the reference's does.)
+	if par := h.PixelAspectRatio(); !(par > 0) || math.IsInf(float64(par), 0) {
+		return fmt.Errorf("%w: header declares %v", ErrInvalidPixelAspectRatio, par)
+	}
+	if h.DisplayWindow().IsEmpty() {
+		return ErrEmptyDisplayWindow
+	}
+	if sww := h.ScreenWindowWidth(); sww < 0 {
+		return fmt.Errorf("%w: header declares %v", ErrNegativeScreenWindow, sww)
 	}
 
 	// Validate channels

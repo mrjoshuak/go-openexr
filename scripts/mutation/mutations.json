@@ -1889,6 +1889,49 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "validate-accepts-what-reference-refuses",
+      "codec": "core",
+      "description": "Validate() skips the pixelAspectRatio, display window and screenWindowWidth bounds, as it did until v1.4.21",
+      "spec": "libOpenEXR 3.4.14 refuses to open a file whose pixelAspectRatio is zero, negative, NaN or +Inf, whose display window is empty, or whose screenWindowWidth is negative — measured by building each violation and handing it over, every one refused with 'Unable to open ... for read'. A writer that accepts such headers produces files unreadable by everything else: a loud failure at the far end of somebody's pipeline instead of at the write that caused it. The same measurement fixed the other side of the boundary too — the reference ACCEPTS a zero and a NaN screenWindowWidth, so refusing those would be a divergence of its own, and the added test asserts acceptance as firmly as refusal.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/header.go",
+          "count": 1,
+          "old": "\tif par := h.PixelAspectRatio(); !(par > 0) || math.IsInf(float64(par), 0) {",
+          "new": "\tif par := h.PixelAspectRatio(); false && (!(par > 0) || math.IsInf(float64(par), 0)) {"
+        },
+        {
+          "file": "exr/header.go",
+          "count": 1,
+          "old": "\tif h.DisplayWindow().IsEmpty() {\n\t\treturn ErrEmptyDisplayWindow\n\t}",
+          "new": "\tif false && h.DisplayWindow().IsEmpty() {\n\t\treturn ErrEmptyDisplayWindow\n\t}"
+        },
+        {
+          "file": "exr/header.go",
+          "count": 1,
+          "old": "\tif sww := h.ScreenWindowWidth(); sww < 0 {",
+          "new": "\tif sww := h.ScreenWindowWidth(); false && sww < 0 {"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestHeaderValidate"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestValidateMatchesTheReferenceBoundary"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }
