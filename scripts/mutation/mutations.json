@@ -1932,6 +1932,49 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "chromaticities-green-swapped",
+      "codec": "core",
+      "description": "ReadChromaticities and WriteChromaticities both swap greenX and greenY, symmetrically",
+      "spec": "OpenEXR's chromaticities attribute is eight float32s in a fixed order: redX, redY, greenX, greenY, blueX, blueY, whiteX, whiteY (ImfChromaticitiesAttribute). Swapping a pair identically in the reader and the writer round-trips perfectly while every other implementation reads the swapped file wrongly and every file they write reads wrongly here — the exact shape that carried the floatvector count prefix, the chroma encoding and the ACES matrices. Only a comparison against the reference can see it, which is what the gate's attribute-conformance section does in both directions with asymmetric values chosen so a swapped pair cannot compare clean.",
+      "symmetric": true,
+      "edits": [
+        {
+          "file": "exr/types.go",
+          "count": 1,
+          "old": "\tw.WriteFloat32(c.GreenX)\n\tw.WriteFloat32(c.GreenY)",
+          "new": "\tw.WriteFloat32(c.GreenY)\n\tw.WriteFloat32(c.GreenX)"
+        },
+        {
+          "file": "exr/types.go",
+          "count": 1,
+          "old": "\tc.GreenX, err = r.ReadFloat32()",
+          "new": "\tc.GreenY, err = r.ReadFloat32()"
+        },
+        {
+          "file": "exr/types.go",
+          "count": 1,
+          "old": "\tc.GreenY, err = r.ReadFloat32()\n\tif err != nil {\n\t\treturn c, err\n\t}\n\tc.BlueX, err = r.ReadFloat32()",
+          "new": "\tc.GreenX, err = r.ReadFloat32()\n\tif err != nil {\n\t\treturn c, err\n\t}\n\tc.BlueX, err = r.ReadFloat32()"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestAttributeRoundTrip"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestChromaticitiesWireOrder"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

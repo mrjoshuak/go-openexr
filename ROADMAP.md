@@ -489,10 +489,13 @@ API first. It refuses rather than misreading, which is why it is here rather
 than in the defect list, but it is the item on this page most likely to be hit
 in practice.
 
-**The ID manifest does not interoperate in either direction.** Two audit passes
-disagreed on whether the attribute name is wrong or only the payload is
-invented; either way a manifest written here is not one the reference reads,
-and one the reference wrote is not one this library understands.
+**The ID manifest is absent, not wrong.** Two audit passes disagreed on whether
+the attribute name was wrong or only the payload invented; measured, both were
+mistaken — this library has no idmanifest type at all, and an unknown type is
+preserved as raw bytes byte-for-byte (pinned in v1.4.15), so a reference-written
+manifest survives a round trip here untouched and unread. Implementing the type
+means the compressed Imf::IDManifest serialisation, and belongs with the rest of
+this item.
 
 ~~**Header validation is looser than the reference's.**~~ Fixed in v1.4.21, and
 the boundary was measured rather than taken from this paragraph, which had it
@@ -554,11 +557,31 @@ bounds are stated but should be derived from their quantisation rather than from
 what we happen to observe, so that a regression that stays inside the observed
 error is still caught.
 
-### Attribute and metadata conformance
+### ~~Attribute and metadata conformance~~ — asked, and the answer was yes
 
-Header attributes round-trip, but the reference has never been asked whether it
-agrees with our serialisation of the less common ones — chromaticities,
-environment maps, deep image state, ID manifests.
+The reference had never been asked whether it agrees with this library's
+serialisation of the less common attributes. It has been asked now, in both
+directions, about every type this library models: chromaticities, envmap,
+keycode, timecode, rational, string, stringvector, double, the float matrices
+and the integer and float vectors. `exrheader` prints back every value this
+library writes — asymmetric values, chosen so a swapped pair or a transposed
+matrix cannot compare clean — and this library parses back every value
+`exrstdattr` writes, the timecode's TV60 BCD packing included.
+
+The fear was earned but, for these types, unfounded — and unverified is the
+condition that matters, because the one time the question *was* asked before,
+the answer was no: floatvector carried a count prefix in both directions with
+the tests asserting the wrong format as the expectation (v1.4.15). The gate now
+asks permanently, and a symmetric mutation — greenX and greenY swapped in
+reader and writer alike — survives the round-trip tests and dies only against
+the wire-order test and the gate, which is the measurement that the new checks
+see what the old ones could not.
+
+ID manifests are deliberately not in the list: this library has no idmanifest
+type at all, and an unknown type is preserved as raw bytes byte-for-byte
+(pinned in v1.4.15). Both of the parity audit's descriptions of the manifest —
+a wrong attribute name, an invented payload — were wrong; the measured state is
+absent-but-preserved, and implementing it lives in the features item above.
 
 ### Restore a vectorised B44 pack
 

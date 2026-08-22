@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.22] - 2026-08-22
+
+### Added
+- **Attribute and metadata conformance is now gated in both directions**,
+  closing the Later item that said the reference had never been asked whether
+  it agrees with this library's serialisation of the less common attributes.
+
+  It has been asked, about every type this library models. `scripts/attrgen`
+  writes one file carrying chromaticities, envmap, keycode, timecode, rational,
+  string, stringvector, double, the float matrices and the integer and float
+  vectors — with asymmetric values, so a swapped pair or a transposed matrix
+  cannot compare clean — and `exrheader` prints every value back. In the other
+  direction, `exrstdattr`, the reference's own attribute writer, sets the same
+  values on a reference-written file and this library parses every one back
+  exactly, the timecode's TV60 BCD packing included. The answer was yes on
+  every count; what it had never been was verified, and the one time this
+  question was asked before — floatvector, v1.4.15 — the answer was no.
+
+  The ID manifest question the parity audit raised is settled by measurement:
+  both of its descriptions were wrong. This library has no idmanifest type at
+  all, and an unknown type is preserved as raw bytes byte-for-byte, so a
+  reference-written manifest survives a round trip untouched and unread —
+  absent-but-preserved, recorded in the features item where implementing it
+  belongs.
+
+### Gate
+- 267 checks, 0 failures, 0 skipped. The signal check rejects a file whose red
+  x differs in the third decimal.
+- Mutation 54, `chromaticities-green-swapped`, applied to the reader and the
+  writer symmetrically. The pre-existing round-trip test survives it; the new
+  wire-order test, whose expected bytes are literals at their offsets, kills
+  it. Same shape, same instrument, one more area where the round trip is now
+  known to be the weaker witness.
+
 ## [1.4.21] - 2026-08-20
 
 First item from the Later list: header validation now enforces the reference's

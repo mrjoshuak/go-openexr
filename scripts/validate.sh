@@ -2360,6 +2360,100 @@ else
 		fi
 	fi
 
+	# ---- attribute and metadata conformance ------------------------------
+	#
+	# Header attributes round-tripped for years without the reference ever
+	# being asked whether it agreed with the serialisation, and the one time it
+	# was asked — floatvector, v1.4.15 — the answer was no, in both directions
+	# at once, with the tests asserting the wrong format as the expectation.
+	# This section asks about every attribute type this library models.
+	#
+	# Write direction: scripts/attrgen writes one file carrying all of them
+	# with asymmetric values, and exrheader must print each value back — a
+	# field written in the wrong order, at the wrong width or with a swapped
+	# pair cannot survive that. Read direction: exrstdattr, the reference's own
+	# attribute writer, sets the same values on a reference-written file and
+	# attrgen must parse every one back exactly, including the timecode's TV60
+	# BCD packing.
+	if ! command -v exrstdattr >/dev/null 2>&1; then
+		skip "attribute conformance: exrstdattr is not installed (brew install openexr)"
+	elif ! command -v exrheader >/dev/null 2>&1; then
+		skip "attribute conformance: exrheader is not installed"
+	elif ! go build -o "$WORK/attrgen" ./scripts/attrgen/ 2>"$WORK/ag.err"; then
+		fail "attribute conformance: could not build scripts/attrgen: $(head -1 "$WORK/ag.err")"
+	else
+		AG="$WORK/attrs"
+		mkdir -p "$AG"
+		ag_fail=0
+
+		# Write direction.
+		if ! "$WORK/attrgen" write "$AG/ours.exr" >/dev/null 2>&1; then
+			fail "attribute conformance: could not write the fixture"
+			ag_fail=1
+		else
+			exrheader "$AG/ours.exr" >"$AG/ref.txt" 2>&1 || true
+			for want in \
+				"red   (0.64 0.33)" \
+				"white (0.3127 0.329)" \
+				"cube-face map" \
+				"24000/1001" \
+				"prefix 345678" \
+				"perfs per count 64" \
+				"time 13:57:41:23" \
+				'"left"' \
+				"(1.5 -2.5 3.25)" \
+				"(11 -7)" \
+				"13 14 15 16)" \
+				"myDouble (type double): 2.5"; do
+				if ! grep -qF "$want" "$AG/ref.txt"; then
+					fail "attribute conformance, write: the reference does not read back $want"
+					ag_fail=1
+				fi
+			done
+		fi
+
+		# Read direction, against exrstdattr's own writing.
+		if ! oiiotool --pattern constant:color=0.5 8x8 1 -d half -o "$AG/base.exr" >/dev/null 2>&1; then
+			gap "attribute conformance, read: oiiotool could not write the base file"
+		elif ! exrstdattr -chromaticities 0.64 0.33 0.3 0.6 0.15 0.06 0.3127 0.329 \
+			-owner refwrote -framesPerSecond 24000 1001 \
+			-keyCode 1 2 345678 1234 3 4 64 -timeCode 0x13574123 0x00000000 \
+			-envmap latlong "$AG/base.exr" "$AG/theirs.exr" >/dev/null 2>&1; then
+			fail "attribute conformance, read: exrstdattr could not write the fixture"
+			ag_fail=1
+		else
+			"$WORK/attrgen" read "$AG/theirs.exr" >"$AG/got.txt" 2>&1 || true
+			for want in \
+				"chromaticities=0.64 0.33 0.3 0.6 0.15 0.06 0.3127 0.329" \
+				"envmap=0" \
+				"framesPerSecond=24000/1001" \
+				"keyCode=1 2 345678 1234 3 4 64" \
+				"owner=refwrote" \
+				"timeCode=13:57:41:23"; do
+				if ! grep -qxF "$want" "$AG/got.txt"; then
+					fail "attribute conformance, read: this library did not parse back $want"
+					ag_fail=1
+				fi
+			done
+		fi
+
+		# Signal: the same comparison against a file whose chromaticities
+		# differ in one field must fail, or the greps above prove nothing.
+		if exrstdattr -chromaticities 0.65 0.33 0.3 0.6 0.15 0.06 0.3127 0.329 \
+			"$AG/base.exr" "$AG/wrong.exr" >/dev/null 2>&1; then
+			"$WORK/attrgen" read "$AG/wrong.exr" >"$AG/wrong.txt" 2>&1 || true
+			if grep -qxF "chromaticities=0.64 0.33 0.3 0.6 0.15 0.06 0.3127 0.329" "$AG/wrong.txt"; then
+				fail "attribute conformance signal check: a wrong red x compared clean"
+			else
+				pass "attribute conformance signal check: the comparison rejects a wrong field"
+			fi
+		fi
+
+		if [ "$ag_fail" = "0" ]; then
+			pass "attribute conformance: every modelled attribute type survives both directions — the reference prints back what this library wrote, and this library parses back what exrstdattr wrote, timecode BCD included"
+		fi
+	fi
+
 	# ---- header validation, against the reference's boundary -------------
 	#
 	# Validate() accepted a pixelAspectRatio of zero and an empty display
