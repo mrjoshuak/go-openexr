@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.25] - 2026-08-22
+
+### Added
+- **A head-to-head benchmark against libOpenEXR**, `scripts/exrbench` (Go) and
+  `scripts/exrbenchcpp` (C++), writing and reading the same 1024x1024 RGB half
+  image from the same sample function written out in both languages. This
+  closes the Later item asking for fresh numbers against the C++
+  implementation, and the numbers say something worth saying.
+
+  **libOpenEXR defaults to no worker threads**; this library's scanline writer
+  encodes chunks in parallel. Against a single-threaded reference we write zip
+  3x and b44 4x faster; against a reference given the same 16 cores we lose
+  everywhere. Quoting only the first would have been true and misleading, so
+  the tool takes a thread count and the roadmap tabulates both.
+
+  Reads are the weak side — single-threaded, and slower than even
+  single-threaded C++ on zip and b44. DWA encode is the outlier at 7x slower
+  than single-threaded C++ while ZIP encode is 3x faster, which is a property
+  of that codec's inner loops rather than of the language.
+
+- `BenchmarkDWACompressChunk`, so the DWA finding is reproducible. Profiled at
+  1500 iterations, `dwaQuantize` is 56% flat and the cost is its
+  twenty-candidate search per coefficient.
+
+### Changed
+- `dwaQuantize` tests for NaN and infinity with a half exponent-field bit test
+  instead of two float64 conversions and two library calls, and its candidate
+  loop is unrolled out of a closure. **This was expected to be a speed-up and
+  was not** — 2.40 ms/chunk before, 2.48 after, which is noise. The change is
+  kept because it is behaviour-identical, verified against the reference by the
+  gate, and clearer; the negative result is recorded in the function so the
+  next attempt starts from the search rather than repeating the cheap fix.
+
+### Gate
+- 270 checks, 0 failures, 0 skipped. The speed check reports the write ratio
+  against single-threaded libOpenEXR rather than asserting a threshold — a
+  threshold on a shared machine is a check that gets excused later — and fails
+  only past 50x, where an inner loop is broken rather than merely slow. It
+  states which thread setting it used rather than leaving it to be assumed.
+
 ## [1.4.24] - 2026-08-22
 
 ### Added

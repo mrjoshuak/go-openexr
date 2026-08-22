@@ -2360,6 +2360,48 @@ else
 		fi
 	fi
 
+	# ---- codec speed against libOpenEXR ----------------------------------
+	#
+	# Not a threshold, because a threshold on a shared machine is a check that
+	# gets excused later. This runs both implementations over identical pixels
+	# at identical sizes and prints the ratio, so a catastrophic regression is
+	# visible and an ordinary fluctuation is not a failure. The only assertion
+	# is a loose one: nothing here may be more than 50x the reference, which no
+	# amount of machine noise reaches and a broken inner loop would.
+	#
+	# libOpenEXR is run single-threaded, its own default. This library's
+	# scanline writer encodes chunks in parallel, so the comparison flatters it
+	# on writes; the roadmap quotes both settings, and the check below states
+	# which one it used rather than leaving the reader to assume.
+	if [ ! -x "$WORK/cppbench" ] && ! c++ -std=c++17 -O2 -o "$WORK/cppbench" \
+		scripts/exrbenchcpp/exrbench.cpp $(pkg-config --cflags --libs OpenEXR 2>/dev/null) 2>/dev/null; then
+		skip "codec speed: exrbench could not be built against libOpenEXR"
+	elif ! go build -o "$WORK/gobench" ./scripts/exrbench/ 2>/dev/null; then
+		fail "codec speed: could not build scripts/exrbench"
+	else
+		speed_fail=0
+		speed_line=""
+		for codec in zip b44; do
+			gw=$("$WORK/gobench" "$codec" 256 256 3 2>/dev/null | awk '$1=="write"{print $3}')
+			cw=$("$WORK/cppbench" "$codec" 256 256 3 2>/dev/null | awk '$1=="write"{print $3}')
+			if [ -z "$gw" ] || [ -z "$cw" ]; then
+				fail "codec speed: $codec produced no timing"
+				speed_fail=1
+				continue
+			fi
+			ratio=$(awk -v a="$gw" -v b="$cw" 'BEGIN{if(b<=0){print "0"}else{printf "%.2f", a/b}}')
+			speed_line="$speed_line $codec=${ratio}x"
+			over=$(awk -v r="$ratio" 'BEGIN{print (r>50)?1:0}')
+			if [ "$over" = "1" ]; then
+				fail "codec speed: $codec write is ${ratio}x single-threaded libOpenEXR; an inner loop is broken, not merely slow"
+				speed_fail=1
+			fi
+		done
+		if [ "$speed_fail" = "0" ]; then
+			pass "codec speed vs single-threaded libOpenEXR (write, identical pixels):$speed_line — reported, not thresholded, beyond a 50x sanity bound"
+		fi
+	fi
+
 	# ---- the vectorised B44 pack ----------------------------------------
 	#
 	# The SSE2 inner loop was removed in v1.4.2 for computing in 16-bit lanes

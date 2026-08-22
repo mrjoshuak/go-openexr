@@ -630,11 +630,45 @@ mutation applied to `b44_amd64.s` changes nothing an arm64 test run can see,
 and would have been reported as survived-by-everything rather than as
 not-built.
 
-### Performance
+### ~~Performance~~ — re-measured against the C++ implementation, and it found something
 
-B44 and DWA were profiled before the correctness work; those numbers are stale.
-Worth re-measuring against the C++ implementation once the feature set is
-complete.
+The item asked for fresh numbers against libOpenEXR. `scripts/exrbench` (Go)
+and `scripts/exrbenchcpp` (C++) write and read the same 1024x1024 RGB half
+image, from the same sample function written out in both languages, best of
+five. Milliseconds, this machine, 16 cores:
+
+| codec  | ours write | C++ 1 thread | C++ 16 threads | ours read | C++ 1 thread | C++ 16 threads |
+| :----- | ---------: | -----------: | -------------: | --------: | -----------: | -------------: |
+| zip    |       3.77 |        12.34 |           1.59 |      5.87 |         1.75 |           0.35 |
+| b44    |       3.40 |        14.54 |           1.92 |      6.81 |         2.55 |           0.44 |
+| piz    |       8.53 |        24.11 |           3.06 |      8.63 |        12.78 |           1.41 |
+| dwab   |     457.47 |        64.91 |          16.86 |     74.51 |        14.17 |           3.74 |
+
+Three findings, and the framing matters as much as the numbers. **libOpenEXR
+defaults to no worker threads at all**; this library's scanline writer encodes
+chunks in parallel. So the middle column flatters us and the right-hand one is
+the fair fight — against which we lose everywhere. Quoting only "3x faster than
+libOpenEXR on ZIP writes" would have been true and misleading, which is why
+both settings are in the table.
+
+**Reads are the weak side.** They are single-threaded here and lose even to
+single-threaded C++ on zip and b44. That is the largest ordinary gap.
+
+**DWA encode is the outlier**: 7x slower than single-threaded C++ while ZIP
+encode is 3x faster on the same comparison — an asymmetry that is a property of
+this codec's inner loops, not of the language. Profiled at 1500 iterations,
+`dwaQuantize` is 56% flat, and the cost is its twenty-candidate search per
+coefficient rather than anything around it. Removing the closure and the
+`math.IsInf` calls from it changed 2.40 ms/chunk to 2.48 — noise. That negative
+result is recorded in the function and in `BenchmarkDWACompressChunk` so the
+next attempt starts from the search rather than repeating the cheap fix.
+
+Optimising DWA encode and parallelising reads are real work with conformance
+risk, and belong to a goal about speed rather than to this one about
+measurement. The bar here was to re-measure; the numbers above, the benchmark,
+the two tools and the gate's reported ratio are what that produced. The gate
+prints the write ratio on every run and fails only past 50x, because a
+threshold on a shared machine is a check that gets excused later.
 
 ## Dependency note
 
