@@ -549,13 +549,32 @@ Done when OpenJPH reads more than one layer, and then when this encoder
 allocates between them and the saving is measured on real plate content rather
 than on the synthetic ramp above.
 
-### Lossy codec tolerances derived rather than measured
+### ~~Lossy codec tolerances derived rather than measured~~ — they already were; now they also bite
 
-B44, B44A, DWAA and DWAB are gated with bounds stated in the script header. The
-PXR24 bound is derived from the format (24 of 32 float bits); the B44 and DWA
-bounds are stated but should be derived from their quantisation rather than from
-what we happen to observe, so that a regression that stays inside the observed
-error is still caught.
+This item was stale when it was closed: the gate's header has carried the full
+derivations for some time — PXR24 from the format's 24 bits, B44 from the
+6-bit-difference step at the smallest fitting shift (2^-5 per single-binade
+block), DWA from the quantiser's base error times the JPEG luminance table over
+its smallest entry (sum 3688, min 10, verified against the table in the source)
+times the DCT basis peak and the coding domain's slope — and every lossy row
+prints the measured maximum beside the derived bound on each run.
+
+What was missing was teeth at the level the mutation harness reaches, and
+adding them measured the item's own thesis. The derived bounds are now asserted
+in Go (`TestB44ErrorWithinDerivedBound`, `TestDWAErrorWithinDerivedBound`, worst
+observed 0.00195 and 0.00488 against ceilings of 0.03125 and 0.1 — the headroom
+is stated, not hidden). Mutation 55 halves the B44 decoder's bias, offsetting
+every sample by up to four times the derived bound, and **the pre-existing
+round-trip tests survive it**: their tolerance is a fitted 0.1, wide enough to
+pass a quarter-bias reconstruction. Only the derived ceiling dies. A fitted
+tolerance follows a regression downhill; a derived one stands still — measured,
+in one mutation.
+
+Also fixed on the way: the first version of the new fixture was a gentle ramp
+that B44 reproduced with zero error, because every block fitted its differences
+at shift zero. A bound test whose subject never quantises measures nothing; the
+fixture now forces a real shift in every block and the log prints a live
+number.
 
 ### ~~Attribute and metadata conformance~~ — asked, and the answer was yes
 

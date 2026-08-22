@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.23] - 2026-08-22
+
+### Added
+- **The derived lossy bounds are asserted in Go**, closing the Later item that
+  asked for B44 and DWA tolerances derived from their quantisation. The item
+  was stale — the gate's header has carried the full derivations for some time,
+  with the measured maximum printed beside each bound every run — but the
+  bounds had no presence at the level the mutation harness reaches, and adding
+  it measured the item's own thesis.
+
+  Mutation 55 halves the B44 decoder's bias, offsetting every reconstructed
+  sample by up to four times the derived 2^-5 bound — and **the pre-existing
+  round-trip tests survive it.** Their tolerance is a fitted 0.1, wide enough to
+  pass a quarter-bias reconstruction. Only the derived ceiling dies. That is
+  the difference between the two kinds of bound in one line: fitted follows the
+  regression downhill, derived stands still.
+
+  The new tests state their headroom rather than hiding it: B44 worst observed
+  0.00195 against 0.03125, DWA 0.00488 against 0.1. A derived bound buys
+  invariance, not tightness; the per-run printed maximum is the fine-grained
+  witness. And the first fixture was a gentle ramp B44 reproduced with zero
+  error — every block fitted at shift zero, so the bound test measured nothing
+  until the fixture forced a real shift in every block.
+
+### Gate
+- 268 checks, 0 failures, 0 skipped.
+
 ## [1.4.22] - 2026-08-22
 
 ### Added

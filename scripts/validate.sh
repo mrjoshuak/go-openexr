@@ -2360,6 +2360,23 @@ else
 		fi
 	fi
 
+	# ---- the derived lossy bounds, asserted in Go ------------------------
+	#
+	# The bounds above are derived from each codec's quantisation, and the
+	# lossy rows print the measured maximum beside them on every run. This
+	# check asserts the same bounds at the Go level, where the mutation
+	# harness can prove they bite: halving the B44 decoder's bias offsets
+	# every sample by up to four times the 2^-5 bound, and the pre-existing
+	# round-trip tests — whose tolerance is a fitted 0.1 — survive it. Only
+	# the derived ceiling dies, which is the whole argument for deriving.
+	if out=$(go test ./compression/ -run 'TestB44ErrorWithinDerivedBound|TestDWAErrorWithinDerivedBound' -v 2>&1); then
+		b44line=$(printf '%s\n' "$out" | sed -n 's/.*\(B44 worst error .*\)$/\1/p' | head -1)
+		dwaline=$(printf '%s\n' "$out" | sed -n 's/.*\(DWA worst error .*\)$/\1/p' | head -1)
+		pass "derived lossy bounds: $b44line; $dwaline — ceilings from the quantisation, not from observation, with the headroom stated"
+	else
+		fail "derived lossy bounds: $(printf '%s\n' "$out" | grep -E 'lossy_bounds_test' | head -1 | cut -c1-110)"
+	fi
+
 	# ---- attribute and metadata conformance ------------------------------
 	#
 	# Header attributes round-tripped for years without the reference ever

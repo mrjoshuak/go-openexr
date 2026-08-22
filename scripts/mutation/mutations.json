@@ -1975,6 +1975,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "b44-decode-bias-halved",
+      "codec": "B44",
+      "description": "The B44 decoder reconstructs differences around half the bias the format defines",
+      "spec": "B44 stores each 4x4 block's samples as running 6-bit differences biased by 0x20 before shifting (ImfB44Compressor: the encoder adds the bias, the decoder subtracts 0x20 << shift). Halving the decode-side bias offsets every reconstructed sample by 0x10 << shift half codes — up to 0.125 of full scale at shift 4, four times the derived 2^-5 bound. The expectation was first written as existing:killed on the assumption that an asymmetric decode error this large could not survive a round trip. It survives: the pre-existing round-trip tests compare with a fitted tolerance of 0.1, wide enough to pass a quarter-bias reconstruction on their gentle fixture. That is the Later item's thesis measured in one line — a tolerance fitted to observed error follows a regression downhill, and the derived 2^-5 ceiling is the only test here that stands still and dies.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/b44.go",
+          "count": 1,
+          "old": "\tbias := uint16(0x20) << shift",
+          "new": "\tbias := uint16(0x10) << shift"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestB44Roundtrip"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestB44ErrorWithinDerivedBound"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }
