@@ -2372,7 +2372,7 @@ else
 	# bytes changed but that libOpenEXR still opens the file afterwards — an
 	# in-place write into the middle of a header is exactly the operation that
 	# corrupts a file silently if the offset is wrong by one attribute.
-	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage|TestTiledRGBAWriter' >"$WORK/conv.log" 2>&1; then
+	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage|TestTiledRGBAWriter|TestReadImage' >"$WORK/conv.log" 2>&1; then
 		if [ -x "$WORK/pvtool" ] || go build -o "$WORK/pvtool" ./scripts/exrpreview/ 2>/dev/null; then
 			"$WORK/pvtool" "$WORK/pv.exr" >/dev/null 2>&1
 			# The tiled-RGBA pyramid, checked by the reference rather than by
@@ -2396,7 +2396,7 @@ else
 			if [ "$mip_ok" != "1" ]; then
 				fail "tiled RGBA writer: the reference does not read the pyramid as box-filtered (levels='$levels' level-1 min='$mip1')"
 			elif exrheader "$WORK/pv.exr" 2>&1 | grep -q "preview (type preview)"; then
-				pass "convenience APIs: the RGBA reader honours a crop window, IsComplete tells a rebuilt file from a fully written one, a preview updated in place is still read by the reference, and the reference reads the tiled-RGBA writer's full 7-level pyramid with level 1 uniformly 0.5 — box-filtered, not decimated"
+				pass "convenience APIs: the RGBA reader honours a crop window, IsComplete tells a rebuilt file from a fully written one, a preview updated in place is still read by the reference, the reference reads the tiled-RGBA writer's full 7-level pyramid with level 1 uniformly 0.5 — box-filtered, not decimated — and ReadImage agrees sample for sample with the frame buffer path this gate checks against libOpenEXR"
 			else
 				fail "convenience APIs: the reference cannot read a file whose preview was updated in place; the in-place write landed at the wrong offset"
 			fi

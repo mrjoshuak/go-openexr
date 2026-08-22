@@ -501,11 +501,31 @@ and every structural check — level count, level sizes, readable tiles — pass
 either way. `oiiotool --selectmip 1` reports 0.5. Mutation 59 point-samples the
 reduction and dies against that.
 
-Still open here: no OpenEXRUtil `Image`/`DeepImage` layer, which is the
-reference's own answer to "read a whole file into memory without thinking about
-frame buffers". No C core API (`OpenEXRCore/`) and no cgo binding, which is a
-deliberate difference rather than an omission — this library exists to be pure
-Go — but callers porting C code should know it.
+~~The OpenEXRUtil `Image` layer~~ landed in v1.4.29: `ReadImage` and
+`ReadImageFrom` return a whole part as one float32 plane per channel, addressed
+in the data window's own coordinates. It is checked against the frame buffer
+path rather than against itself, because a convenience reader that agrees only
+with itself can place every sample consistently wrong — which is what the RGBA
+reader's missing slice origin did, and what four separate plane-coordinate
+defects did before that. Mutation 60 indexes from (0,0) instead of the window.
+
+Three things it refuses rather than guesses at, each by name: a subsampled
+channel (a plane per channel has nowhere to put one, and resampling would make
+the convenience layer quietly lossy where the layer below it is not), a deep
+part, and a UINT channel holding values above 2^24, which float32 cannot
+represent exactly — an object-ID channel that silently loses its high bits is
+noticed three departments downstream. It also allocates through
+`AllocateChannelsLimit` rather than `AllocateChannels`, because the latter
+returns an empty frame buffer past the allocation limit and reading into one
+yields a black frame with no error.
+
+The deep half of that layer is not built: `DeepImage` is a different shape —
+variable samples per pixel — and the deep readers and compositor already cover
+what it would wrap. That is a stated decision rather than an oversight.
+
+No C core API (`OpenEXRCore/`) and no cgo binding, which is a deliberate
+difference rather than an omission — this library exists to be pure Go — but
+callers porting C code should know it.
 
 **Command-line tools.** The reference ships `exrstdattr`, `exrmakepreview` and
 `exrmanifest`; this repository has no equivalent.

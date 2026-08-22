@@ -2153,6 +2153,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "readimage-ignores-the-window-origin",
+      "codec": "core",
+      "description": "ReadImage indexes its planes from (0,0) instead of the data window's origin",
+      "spec": "A frame buffer is addressed in the data window's own coordinates. A convenience layer that walks 0..width instead of the window reads the wrong samples for any cropped render — and reads them consistently, so it agrees with itself perfectly. Four separate defects of this exact shape have been found in this repository (two row-function fallbacks, the YC writer, the YC upsampler) plus the RGBA reader's missing slice origin in v1.4.26, which is why this test compares against the frame buffer path the gate checks sample-for-sample against libOpenEXR rather than against ReadImage's own output.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/imagelayer.go",
+          "count": 1,
+          "old": "\t\tfor y := int(dw.Min.Y); y <= int(dw.Max.Y); y++ {\n\t\t\trow := (y - int(dw.Min.Y)) * w",
+          "new": "\t\tfor y := 0; y <= int(dw.Max.Y)-int(dw.Min.Y); y++ {\n\t\t\trow := y * w"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestDecodeAndEncode"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestReadImageMatchesTheFrameBufferPath"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

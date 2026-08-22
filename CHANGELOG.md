@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.29] - 2026-08-22
+
+### Added
+- **`ReadImage` and `ReadImageFrom`**, the OpenEXRUtil `Image` layer: a whole
+  part in memory as one float32 plane per channel, addressed in the data
+  window's own coordinates. This is the answer to "read the file, I do not want
+  to think about frame buffers"; everything below it stays available and is
+  still what a pipeline that cares about memory should use.
+
+  It is tested against the frame buffer path rather than against itself. A
+  convenience reader that agrees only with itself can place every sample
+  consistently wrong — which is what the RGBA reader's missing slice origin did
+  until v1.4.26, and what four separate plane-coordinate defects did before
+  that — so the expected values come from the path the gate checks against
+  libOpenEXR sample for sample. Mutation 60 indexes the planes from (0,0)
+  instead of the window and dies only against that comparison.
+
+  Three refusals, each by name rather than a guess: a subsampled channel, since
+  a plane per channel has nowhere to put one and resampling would make this
+  layer quietly lossy where the layer below it is not; a deep part; and a UINT
+  channel holding values above 2^24, which float32 cannot represent exactly.
+  It allocates through `AllocateChannelsLimit`, not `AllocateChannels` — the
+  latter returns an empty frame buffer past the allocation limit, and reading
+  into an empty frame buffer produces a black image and no error.
+
+### Gate
+- 271 checks, 0 failures, 0 skipped. 60 mutations, 0 mismatches.
+
 ## [1.4.28] - 2026-08-22
 
 ### Added

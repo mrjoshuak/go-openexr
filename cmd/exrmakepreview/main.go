@@ -1,0 +1,369 @@
+// Command exrmakepreview adds or replaces an OpenEXR file's preview image, the
+// small 8-bit thumbnail a file browser or asset manager reads instead of
+// decoding the full frame.
+//
+// Usage:
+//
+//	exrmakepreview [-w N] infile outfile
+//
+// Options:
+//
+//	-w <N>          preview width in pixels (default 100); height follows the
+//	                image's aspect ratio. Never upscales: a request wider than
+//	                the source is clamped to the source width.
+//	-h, --help      print this message
+//	    --version   print version information
+//
+// The preview is built by box-downsampling the image's R, G and B channels to
+// the target size, then converting each linear sample to an 8-bit value the
+// way the reference tool does: clamp to [0, 1], then apply a 1/2.2 display
+// gamma. Alpha (or 1.0 if the image has none) is clamped and scaled linearly,
+// without the gamma step, since it is an opacity rather than a light
+// intensity. This is a deliberately simple tone reproduction — no exposure or
+// knee compression — matching what "clamp, then apply gamma" describes; a
+// very bright image will clip to white rather than compress toward it.
+//
+// Two write paths exist, and the choice matters because they have different
+// costs and different risks:
+//
+//   - If infile and outfile name the same file, and that file already has a
+//     preview whose dimensions exactly match the one just computed, this tool
+//     calls exr.UpdatePreviewImage to overwrite the existing preview's pixel
+//     bytes in place, without touching the rest of the file. See
+//     exr/preview_update.go: the replacement must be byte-for-byte the same
+//     size as what is already there, because the new bytes are written
+//     exactly where the old ones were and nothing else in the file moves.
+//     This is the cheap path — no image data is rewritten — and is exactly
+//     the case UpdatePreviewImage exists for (a thumbnailer refreshing a
+//     preview after the pixels it summarizes have changed on disk some other
+//     way is not a case this tool handles, since it always regenerates the
+//     preview from infile's own current pixels).
+//   - Otherwise (no existing preview, a size mismatch, or outfile is a
+//     different path than infile) this tool copies the whole image through:
+//     open infile, set the new preview attribute on the header, then rewrite
+//     every channel via a scanline reader and writer, the same pattern
+//     exrstdattr uses. If infile == outfile in this branch, the copy is
+//     written to a temporary file in the same directory and renamed over
+//     outfile at the end, so a full rewrite never truncates the file it is
+//     still reading from.
+//
+// Like exrstdattr, this tool supports only scanline images; a tiled input is
+// refused rather than silently mishandled.
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"github.com/mrjoshuak/go-openexr/exr"
+)
+
+const version = "0.1.0"
+
+const defaultWidth = 100
+
+type config struct {
+	width   int
+	inFile  string
+	outFile string
+}
+
+func main() {
+	cfg, err := parseArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "exrmakepreview: %v\n", err)
+		os.Exit(2)
+	}
+	if cfg == nil {
+		os.Exit(0) // help or version was printed
+	}
+	if err := run(cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "exrmakepreview: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func parseArgs(args []string) (*config, error) {
+	if len(args) == 0 {
+		usageMessage(os.Stderr, false)
+		return nil, fmt.Errorf("missing input and output files")
+	}
+
+	cfg := &config{width: defaultWidth}
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-h", "--help":
+			usageMessage(os.Stdout, true)
+			return nil, nil
+		case "--version":
+			fmt.Printf("exrmakepreview (go-openexr) %s\n", version)
+			fmt.Println("https://github.com/mrjoshuak/go-openexr")
+			return nil, nil
+		case "-w":
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("missing value for -w")
+			}
+			i++
+			var w int
+			if _, err := fmt.Sscanf(args[i], "%d", &w); err != nil || w <= 0 {
+				return nil, fmt.Errorf("invalid width: %s", args[i])
+			}
+			cfg.width = w
+		default:
+			if len(args[i]) > 0 && args[i][0] == '-' {
+				return nil, fmt.Errorf("unknown option: %s", args[i])
+			}
+			positional = append(positional, args[i])
+		}
+	}
+
+	if len(positional) < 2 {
+		usageMessage(os.Stderr, false)
+		return nil, fmt.Errorf("missing input and/or output file")
+	}
+	if len(positional) > 2 {
+		return nil, fmt.Errorf("too many arguments")
+	}
+	cfg.inFile, cfg.outFile = positional[0], positional[1]
+	return cfg, nil
+}
+
+func usageMessage(w *os.File, verbose bool) {
+	fmt.Fprintf(w, "Usage: exrmakepreview [-w N] infile outfile\n")
+	if verbose {
+		fmt.Fprintln(w, "")
+		fmt.Fprintln(w, "Add or replace infile's preview image, writing the result to outfile.")
+		fmt.Fprintln(w, "")
+		fmt.Fprintln(w, "Options:")
+		fmt.Fprintln(w, "  -w <N>          preview width in pixels (default 100)")
+		fmt.Fprintln(w, "  -h, --help      print this message")
+		fmt.Fprintln(w, "      --version   print version information")
+		fmt.Fprintln(w, "")
+		fmt.Fprintln(w, "Report bugs via https://github.com/mrjoshuak/go-openexr/issues")
+	}
+}
+
+func run(cfg *config) error {
+	f, err := exr.OpenFile(cfg.inFile)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", cfg.inFile, err)
+	}
+	hdr := f.Header(0)
+	if hdr == nil {
+		f.Close()
+		return fmt.Errorf("%s: no header for part 0", cfg.inFile)
+	}
+	if hdr.IsTiled() {
+		f.Close()
+		return fmt.Errorf("%s: is tiled; exrmakepreview only supports scanline images", cfg.inFile)
+	}
+	cl := hdr.Channels()
+	if cl == nil || !cl.HasRGB() {
+		f.Close()
+		return fmt.Errorf("%s: has no R, G and B channels to build a preview from", cfg.inFile)
+	}
+
+	dw := hdr.DataWindow()
+	rgba := exr.NewRGBAFrameBufferForWindow(dw, cl.HasAlpha())
+
+	reader, err := exr.NewScanlineReader(f)
+	if err != nil {
+		f.Close()
+		return fmt.Errorf("creating reader: %w", err)
+	}
+	reader.SetFrameBuffer(rgba.ToFrameBuffer())
+	if err := reader.ReadPixels(int(dw.Min.Y), int(dw.Max.Y)); err != nil {
+		f.Close()
+		return fmt.Errorf("reading pixels: %w", err)
+	}
+
+	preview := buildPreview(rgba, cfg.width)
+
+	inAbs, _ := filepath.Abs(cfg.inFile)
+	outAbs, _ := filepath.Abs(cfg.outFile)
+	sameFile := inAbs == outAbs
+
+	existing := hdr.Preview()
+	if sameFile && existing != nil && existing.Width == preview.Width && existing.Height == preview.Height {
+		// Cheap path: overwrite the existing preview's pixel bytes in place.
+		// f was opened read-only, so it cannot supply the io.WriterAt half of
+		// UpdatePreviewImage; close it and reopen the same path read-write.
+		f.Close()
+		rw, err := os.OpenFile(cfg.inFile, os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("reopening %s for update: %w", cfg.inFile, err)
+		}
+		defer rw.Close()
+		st, err := rw.Stat()
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", cfg.inFile, err)
+		}
+		if err := exr.UpdatePreviewImage(rw, st.Size(), rw, preview); err != nil {
+			return fmt.Errorf("updating preview in place: %w", err)
+		}
+		return nil
+	}
+
+	// Full rewrite: same pattern as exrstdattr, plus the new preview
+	// attribute. f is still open for reading here.
+	defer f.Close()
+
+	hdr.SetPreview(preview)
+	fb, _ := exr.AllocateChannels(hdr.Channels(), dw)
+	reader2, err := exr.NewScanlineReader(f)
+	if err != nil {
+		return fmt.Errorf("creating reader: %w", err)
+	}
+	reader2.SetFrameBuffer(fb)
+	if err := reader2.ReadPixels(int(dw.Min.Y), int(dw.Max.Y)); err != nil {
+		return fmt.Errorf("reading pixels: %w", err)
+	}
+
+	finalOutPath := cfg.outFile
+	if sameFile {
+		// Never truncate the file we are still reading from.
+		finalOutPath = cfg.outFile + ".exrmakepreview.tmp"
+	}
+
+	out, err := os.Create(finalOutPath)
+	if err != nil {
+		return fmt.Errorf("creating %s: %w", finalOutPath, err)
+	}
+
+	writer, err := exr.NewScanlineWriter(out, hdr)
+	if err != nil {
+		out.Close()
+		os.Remove(finalOutPath)
+		return fmt.Errorf("creating writer: %w", err)
+	}
+	writer.SetFrameBuffer(fb)
+	if err := writer.WritePixels(int(dw.Min.Y), int(dw.Max.Y)); err != nil {
+		out.Close()
+		os.Remove(finalOutPath)
+		return fmt.Errorf("writing pixels: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		out.Close()
+		os.Remove(finalOutPath)
+		return fmt.Errorf("closing %s: %w", finalOutPath, err)
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(finalOutPath)
+		return fmt.Errorf("closing %s: %w", finalOutPath, err)
+	}
+
+	if sameFile {
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("closing %s before replacing it: %w", cfg.inFile, err)
+		}
+		if err := os.Rename(finalOutPath, cfg.outFile); err != nil {
+			return fmt.Errorf("renaming %s to %s: %w", finalOutPath, cfg.outFile, err)
+		}
+	}
+	return nil
+}
+
+// buildPreview box-downsamples an RGBA frame buffer's linear samples to an
+// 8-bit preview no wider than requestedWidth, preserving aspect ratio.
+func buildPreview(fb *exr.RGBAFrameBuffer, requestedWidth int) exr.Preview {
+	srcW, srcH := fb.Width, fb.Height
+
+	targetW := requestedWidth
+	if targetW > srcW {
+		targetW = srcW // never upscale
+	}
+	if targetW < 1 {
+		targetW = 1
+	}
+	targetH := int(math.Round(float64(srcH) * float64(targetW) / float64(srcW)))
+	if targetH < 1 {
+		targetH = 1
+	}
+
+	pixels := make([]byte, targetW*targetH*4)
+	scaleX := float64(srcW) / float64(targetW)
+	scaleY := float64(srcH) / float64(targetH)
+
+	for py := 0; py < targetH; py++ {
+		sy0 := int(float64(py) * scaleY)
+		sy1 := int(math.Ceil(float64(py+1) * scaleY))
+		if sy1 <= sy0 {
+			sy1 = sy0 + 1
+		}
+		if sy1 > srcH {
+			sy1 = srcH
+		}
+		for px := 0; px < targetW; px++ {
+			sx0 := int(float64(px) * scaleX)
+			sx1 := int(math.Ceil(float64(px+1) * scaleX))
+			if sx1 <= sx0 {
+				sx1 = sx0 + 1
+			}
+			if sx1 > srcW {
+				sx1 = srcW
+			}
+
+			var sumR, sumG, sumB, sumA float64
+			var n float64
+			for sy := sy0; sy < sy1; sy++ {
+				for sx := sx0; sx < sx1; sx++ {
+					r, g, b, a := fb.GetPixel(sx, sy)
+					sumR += float64(r)
+					sumG += float64(g)
+					sumB += float64(b)
+					sumA += float64(a)
+					n++
+				}
+			}
+
+			idx := (py*targetW + px) * 4
+			if n > 0 {
+				pixels[idx+0] = gammaByte(sumR / n)
+				pixels[idx+1] = gammaByte(sumG / n)
+				pixels[idx+2] = gammaByte(sumB / n)
+				pixels[idx+3] = linearByte(sumA / n)
+			}
+		}
+	}
+
+	return exr.Preview{Width: uint32(targetW), Height: uint32(targetH), Pixels: pixels}
+}
+
+// gammaByte clamps a linear sample to [0, 1] and applies a 1/2.2 display
+// gamma before quantizing to 8 bits.
+func gammaByte(v float64) byte {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		v = 1
+	}
+	return byteFromUnit(math.Pow(v, 1.0/2.2))
+}
+
+// linearByte clamps a sample to [0, 1] and quantizes it to 8 bits without a
+// gamma step, for alpha.
+func linearByte(v float64) byte {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		v = 1
+	}
+	return byteFromUnit(v)
+}
+
+func byteFromUnit(v float64) byte {
+	b := int(v*255 + 0.5)
+	if b < 0 {
+		b = 0
+	}
+	if b > 255 {
+		b = 255
+	}
+	return byte(b)
+}
