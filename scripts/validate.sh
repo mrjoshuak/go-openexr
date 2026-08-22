@@ -2360,6 +2360,33 @@ else
 		fi
 	fi
 
+	# ---- convenience APIs from the features list -------------------------
+	#
+	# Three entries the parity audit found missing, each gated the way the
+	# roadmap's completion bar asks: implemented and checked against the
+	# reference, not merely present.
+	#
+	# The preview update is the one with an external check worth making. Its
+	# whole purpose is to replace a thumbnail without rewriting a frame that
+	# may be hundreds of megabytes, so the test that matters is not that the
+	# bytes changed but that libOpenEXR still opens the file afterwards — an
+	# in-place write into the middle of a header is exactly the operation that
+	# corrupts a file silently if the offset is wrong by one attribute.
+	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage' >"$WORK/conv.log" 2>&1; then
+		if [ -x "$WORK/pvtool" ] || go build -o "$WORK/pvtool" ./scripts/exrpreview/ 2>/dev/null; then
+			"$WORK/pvtool" "$WORK/pv.exr" >/dev/null 2>&1
+			if exrheader "$WORK/pv.exr" 2>&1 | grep -q "preview (type preview)"; then
+				pass "convenience APIs: the RGBA reader honours a crop window, IsComplete tells a rebuilt file from a fully written one, and a preview updated in place is still read by the reference"
+			else
+				fail "convenience APIs: the reference cannot read a file whose preview was updated in place; the in-place write landed at the wrong offset"
+			fi
+		else
+			fail "convenience APIs: could not build scripts/exrpreview"
+		fi
+	else
+		fail "convenience APIs: $(grep -E "_test.go:" "$WORK/conv.log" | head -1 | cut -c1-120)"
+	fi
+
 	# ---- codec speed against libOpenEXR ----------------------------------
 	#
 	# Not a threshold, because a threshold on a shared machine is a check that

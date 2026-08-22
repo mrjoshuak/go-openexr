@@ -2091,6 +2091,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "preview-offset-skips-the-dimensions",
+      "codec": "core",
+      "description": "UpdatePreviewImage writes at the preview attribute's value start instead of past its width and height",
+      "spec": "A preview attribute's value is width (4 bytes), height (4 bytes), then width*height*4 pixel bytes. An in-place update must land on the pixels; landing eight bytes earlier overwrites the dimensions with pixel data, so the attribute then declares a preview of whatever those bytes happen to say and the reference cannot open the file at all. This is the failure mode that makes in-place header writes worth gating externally rather than by round trip: this library would still parse the result under its own reconstruction, and libOpenEXR is what says otherwise.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/preview_update.go",
+          "count": 1,
+          "old": "\t\t\treturn int64(headerStart + pos + 8), nil",
+          "new": "\t\t\treturn int64(headerStart + pos), nil"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestAttributePreview"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestUpdatePreviewImageLeavesThePixelsAlone"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

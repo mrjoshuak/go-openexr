@@ -105,7 +105,12 @@ type File struct {
 	versionField uint32
 	headers      []*Header
 	offsets      [][]int64 // Per-part offset tables
-	closer       io.Closer // For cleanup if we own the reader
+	// complete[i] is whether part i's offset table was fully populated as
+	// read, recorded before reconstructOffsetTables repairs anything. A
+	// repaired file can be read; it was still not completely written, and
+	// isComplete is the question of whether the writer finished.
+	complete []bool
+	closer   io.Closer // For cleanup if we own the reader
 }
 
 // OpenReader opens an OpenEXR file from an io.ReaderAt.
@@ -204,7 +209,15 @@ func OpenReader(r io.ReaderAt, size int64) (*File, error) {
 	// the chunk data is intact. Rebuild it by scanning the chunks, as the
 	// reference implementation does, rather than decoding to silent zeroes.
 	// This is a no-op for well-formed files.
-	f.reconstructOffsetTables(8 + int64(reader.Pos()))
+	// Before repair: a rebuilt table would otherwise report the file as
+	// completely written, which is the one thing this flag exists to deny.
+	firstChunkOffset := 8 + int64(reader.Pos())
+	f.complete = make([]bool, len(f.offsets))
+	for part := range f.offsets {
+		f.complete[part] = f.offsetTableIsComplete(part, firstChunkOffset)
+	}
+
+	f.reconstructOffsetTables(firstChunkOffset)
 
 	return f, nil
 }
@@ -1178,4 +1191,37 @@ func (w *Writer) Close() error {
 	w.offsets = nil
 
 	return nil
+}
+
+// PartComplete reports whether every chunk of a part was present when the file
+// was opened.
+//
+// This is libOpenEXR's isComplete() for one part: it answers "did the writer
+// finish?", not "can this be read?". A file whose offset table was damaged and
+// then rebuilt by this package's reconstruction is readable and reports false,
+// which is the distinction worth keeping — a half-written render that happens
+// to be recoverable is still a half-written render, and a pipeline deciding
+// whether to re-render wants the writer's verdict rather than the reader's.
+//
+// An invalid part index reports false rather than panicking, since the usual
+// caller is asking about a file it has not inspected.
+func (f *File) PartComplete(part int) bool {
+	if part < 0 || part >= len(f.complete) {
+		return false
+	}
+	return f.complete[part]
+}
+
+// IsComplete reports whether every part of the file was completely written.
+// See PartComplete for what "complete" means and does not mean here.
+func (f *File) IsComplete() bool {
+	if len(f.complete) == 0 {
+		return false
+	}
+	for _, ok := range f.complete {
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

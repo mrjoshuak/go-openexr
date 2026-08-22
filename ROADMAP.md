@@ -471,14 +471,32 @@ are things the reference offers that this library simply lacks, so they fail
 loudly or not at all rather than silently. That is why they are here and not in
 the goal that covers the audit's defects.
 
-**Convenience and utility APIs.** No `isComplete()`/`partComplete()`, so a
-caller cannot ask whether a file was fully written. No tiled-RGBA writer
-(`ImfTiledRgbaFile.h`). No `updatePreviewImage`. No OpenEXRUtil `Image` and
-`DeepImage` layer, which is the reference's own answer to "read a whole file
-into memory without thinking about frame buffers". No C core API
-(`OpenEXRCore/`) and no cgo binding, which is a deliberate difference rather
-than an omission — this library exists to be pure Go — but callers porting C
-code should know it.
+**Convenience and utility APIs.** ~~`isComplete()`/`partComplete()`~~ and
+~~`updatePreviewImage`~~ landed in v1.4.27.
+
+`IsComplete`/`PartComplete` answer libOpenEXR's question — "did the writer
+finish?" — rather than the easier one this package could have answered. It
+rebuilds a damaged offset table at open time, so completeness computed after
+that repair would report true for anything readable; the flag is captured
+before reconstruction, and a test zeroes a table entry and asserts both that
+the file still reads and that it reports incomplete.
+
+`UpdatePreviewImage` replaces a thumbnail in place, which is the whole point:
+the alternative is rewriting a frame that may be hundreds of megabytes on
+shared storage to change a few kilobytes. Same-dimensions only, as the
+reference requires, so no chunk offset moves. It is gated externally because
+an in-place write into the middle of a header corrupts a file silently when
+the offset is wrong by one attribute — this library would still parse the
+result through its own reconstruction, and only libOpenEXR can say otherwise.
+Mutation 58 lands the write eight bytes early, on the dimensions instead of
+the pixels, and is killed by that check.
+
+Still open here: no tiled-RGBA writer (`ImfTiledRgbaFile.h`), and no
+OpenEXRUtil `Image`/`DeepImage` layer, which is the reference's own answer to
+"read a whole file into memory without thinking about frame buffers". No C core
+API (`OpenEXRCore/`) and no cgo binding, which is a deliberate difference
+rather than an omission — this library exists to be pure Go — but callers
+porting C code should know it.
 
 **Command-line tools.** The reference ships `exrstdattr`, `exrmakepreview` and
 `exrmanifest`; this repository has no equivalent.

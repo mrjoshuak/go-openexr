@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.27] - 2026-08-22
+
+### Added
+- **`IsComplete` and `PartComplete`**, libOpenEXR's `isComplete()`. They answer
+  "did the writer finish?", not "can this be read?" — a distinction this
+  package has to work to keep, because it rebuilds a damaged offset table at
+  open time and completeness computed after that repair would be true for
+  anything readable at all. The flag is captured before reconstruction, and the
+  test zeroes a table entry then asserts both halves: the file still reads, and
+  it reports incomplete. A half-written render that happens to be recoverable
+  is still a half-written render, and a pipeline deciding whether to re-render
+  wants the writer's verdict.
+
+- **`UpdatePreviewImage`**, replacing a thumbnail in place without rewriting
+  the pixels. The alternative is rewriting a frame that may be hundreds of
+  megabytes on shared storage to change a few kilobytes, which for a sequence
+  is the difference between a background job and an outage. Same dimensions
+  only, as the reference requires, so the attribute's declared size and every
+  chunk offset after it stay put; a file written without a preview is refused
+  by name rather than silently grown.
+
+  Gated against libOpenEXR rather than by round trip, deliberately: an in-place
+  write into the middle of a header corrupts a file silently when the offset is
+  wrong by one attribute, and this library would still parse the result through
+  its own offset-table reconstruction. Mutation 58 lands the write eight bytes
+  early — on the width and height instead of the pixels — and only the external
+  check kills it.
+
+### Gate
+- 271 checks, 0 failures, 0 skipped. 58 mutations, 0 mismatches.
+
 ## [1.4.26] - 2026-08-22
 
 ### Fixed
