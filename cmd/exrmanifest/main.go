@@ -49,6 +49,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/mrjoshuak/go-openexr/exr"
 )
@@ -154,6 +155,13 @@ func report(part, numParts int, attr *exr.Attribute) {
 
 	fmt.Printf("  length: %d bytes\n", len(raw))
 
+	// Decoding is attempted first. The hex dump below is what a manifest this
+	// package cannot read still gets, rather than nothing.
+	if m, err := exr.DecodeIDManifest(raw); err == nil && m != nil {
+		reportDecoded(m)
+		return
+	}
+
 	n := len(raw)
 	if n > maxDumpBytes {
 		n = maxDumpBytes
@@ -170,4 +178,28 @@ func report(part, numParts int, attr *exr.Attribute) {
 
 	fmt.Println("  this library does not decode the compressed Imf::IDManifest payload;")
 	fmt.Println("  the bytes above are shown as-is, undecoded.")
+}
+
+// reportDecoded prints the manifest in the shape the reference exrmanifest
+// prints it: one block per group, with the mapping as a table.
+//
+// The raw hex dump above it is kept for a manifest that cannot be decoded. A
+// tool that prints nothing for bytes it did not understand tells a caller less
+// than one that shows them, and the format is undocumented enough that "cannot
+// decode this one" is a real outcome rather than a defensive hypothetical.
+func reportDecoded(m *exr.IDManifest) {
+	for i, g := range m.Groups {
+		if i > 0 {
+			fmt.Println()
+		}
+		fmt.Printf(" channels  : %s\n", strings.Join(g.Channels, " "))
+		fmt.Printf(" hashScheme: %s\n", g.HashScheme)
+		fmt.Printf(" encoding  : %s\n", g.Encoding)
+		if len(g.Components) > 0 {
+			fmt.Printf(" components: %s\n", strings.Join(g.Components, " "))
+		}
+		for _, e := range g.SortedMapping() {
+			fmt.Printf("  %-11d %s\n", e.ID, strings.Join(e.Text, " "))
+		}
+	}
 }

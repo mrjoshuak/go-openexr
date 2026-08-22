@@ -2393,7 +2393,7 @@ else
 	# bytes changed but that libOpenEXR still opens the file afterwards — an
 	# in-place write into the middle of a header is exactly the operation that
 	# corrupts a file silently if the offset is wrong by one attribute.
-	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage|TestTiledRGBAWriter|TestReadImage' >"$WORK/conv.log" 2>&1; then
+	if go test ./exr/ -run 'TestRGBAReaderHandlesACropWindow|TestIsCompleteDistinguishesWrittenFromReadable|TestUpdatePreviewImage|TestTiledRGBAWriter|TestReadImage|TestIDManifest' >"$WORK/conv.log" 2>&1; then
 		if [ -x "$WORK/pvtool" ] || go build -o "$WORK/pvtool" ./scripts/exrpreview/ 2>/dev/null; then
 			"$WORK/pvtool" "$WORK/pv.exr" >/dev/null 2>&1
 			# The tiled-RGBA pyramid, checked by the reference rather than by

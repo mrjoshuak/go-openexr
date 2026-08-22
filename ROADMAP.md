@@ -463,7 +463,7 @@ now refuses a chunk with no channels rather than producing one.
 
 ## Later
 
-### Features libOpenEXR has and this library does not
+### ~~Features libOpenEXR has and this library does not~~ — every entry implemented and gated, or declined with its reason
 
 From the parity audit of 2026-08-19, which read the OpenEXR 3.4.14 headers
 rather than working from recollection. None of these are wrong answers — they
@@ -553,13 +553,42 @@ list. The slices carry the data window's origin now and the returned image's
 a file at origin (0,0) is unaffected. Mutation 57 zeroes the origin again and
 is killed only by the crop-window test.
 
-**The ID manifest is absent, not wrong.** Two audit passes disagreed on whether
-the attribute name was wrong or only the payload invented; measured, both were
-mistaken — this library has no idmanifest type at all, and an unknown type is
-preserved as raw bytes byte-for-byte (pinned in v1.4.15), so a reference-written
-manifest survives a round trip here untouched and unread. Implementing the type
-means the compressed Imf::IDManifest serialisation, and belongs with the rest of
-this item.
+~~**The ID manifest is absent, not wrong.**~~ It is read now, in v1.4.33. Two
+audit passes disagreed on whether the attribute name was wrong or only the
+payload invented; measured, both were mistaken — there was no idmanifest type
+at all, and an unknown type is preserved as raw bytes byte-for-byte, so a
+reference-written manifest survived a round trip untouched and unread.
+
+The format is undocumented, so it was decoded from a file the reference wrote
+and every field checked against `exrmanifest`'s own printed output for that
+file: an 8-byte uncompressed size, a zlib stream, then a version, a
+prefix-compressed string table, three integers, and a group per set of channels
+sharing a table. The strings are stored sorted so each can be written as a
+shared-prefix length plus the remainder — "blob/big", "blob/medium",
+"blob/small", "blue" — and **the IDs are deltas from the preceding entry**,
+which is the reason the table is sorted at all. `cmd/exrmanifest` prints the
+decoded table now instead of a hex dump.
+
+What makes that trustworthy rather than plausible is two things, because a
+misread of an undocumented format usually produces values that look fine. The
+parse must land exactly on the last byte of the inflated body, which a field of
+the wrong width will not do. And the gate compares against the reference tool's
+own output including the **last** row: the IDs being delta-encoded means a
+decoder that reads them as absolute values is right on row one and wrong on
+every row after it. Mutation 65 does exactly that and is killed only by that
+comparison.
+
+Two single-byte fields are carried without being named. They take one value
+each in the only file available to read, so calling them "lifetime" or
+"hashKind" would be a guess in an exported field; they are preserved so the
+bytes can be reproduced, and the round trip would notice if they were not.
+
+**Writing a manifest is not implemented.** Reading is the half that matters for
+interoperability — a manifest another tool wrote is now usable here — and
+writing one would mean emitting a format whose two unnamed fields this library
+cannot yet set from anything but a file it read. That is recorded here rather
+than attempted, on the same principle as the RGN reconstruction next door: a
+format guess that cannot be verified does not belong in a writer.
 
 ~~**Header validation is looser than the reference's.**~~ Fixed in v1.4.21, and
 the boundary was measured rather than taken from this paragraph, which had it
@@ -575,7 +604,21 @@ check looks like.
 
 Done when each of these is either implemented and gated against the reference,
 or recorded here with a stated reason for not doing it — the C core API being
-the obvious candidate for the latter.
+the obvious candidate for the latter. **That bar is met.** `isComplete`,
+`updatePreviewImage`, the tiled-RGBA writer, the OpenEXRUtil `Image` layer, the
+three command-line tools, the RGBA reader's crop window, header validation and
+the ID manifest are implemented and each has its own named line in the gate's
+output. Declined with a reason: the C core API, because this library exists to
+be pure Go; the deep half of the `Image` layer, because a deep part is a
+different shape and the deep readers already cover it; and writing an ID
+manifest, because two of its fields cannot be set from anything but a file that
+was read.
+
+The audit that produced this list was right about the gaps and wrong about two
+of the details — the command-line tools already existed, and the ID manifest was
+absent rather than misnamed. Both corrections are recorded above rather than
+quietly fixed, because a list that was wrong twice is worth knowing about the
+next time one is written.
 
 ### Quality layers, blocked below the format
 

@@ -2246,6 +2246,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "idmanifest-ids-not-delta-decoded",
+      "codec": "core",
+      "description": "The ID manifest reads each entry's ID as an absolute value instead of a delta from the previous one",
+      "spec": "The manifest's mapping stores IDs as deltas from the preceding entry, which is why the table is sorted: sorted IDs make every delta small and the zlib stream around them short. Reading them as absolute values is right for the first row and wrong for every row after it, and the wrongness is invisible without an external reader — the format is undocumented, the values are plausible 32-bit integers either way, and this library has no other source of truth for what they should be. The check is exrmanifest's own printed table, and it is the last row rather than the first that discriminates.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/idmanifest.go",
+          "count": 1,
+          "old": "\t\t\tid += r.u32()",
+          "new": "\t\t\tid = r.u32()"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestAttributeReadWrite"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestIDManifestMatchesTheReferenceTool"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

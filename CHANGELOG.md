@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.33] - 2026-08-22
+
+### Added
+- **The ID manifest is decoded**, closing the last entry of the parity audit's
+  missing-features list. A renderer writes an ID channel so a compositor can
+  select an object downstream without re-rendering; the manifest is the table
+  that says what the numbers mean, and until now a reference-written one
+  survived a round trip here untouched and unread.
+
+  The format is undocumented, so it was decoded from a file the reference wrote
+  and every field checked against `exrmanifest`'s printed output for that file:
+  an 8-byte uncompressed size, zlib, then a version, a prefix-compressed string
+  table, three integers, and a group per set of channels sharing a table. The
+  strings are stored sorted so each is a shared-prefix length plus a remainder,
+  and **the IDs are deltas from the preceding entry** — which is why the table
+  is sorted at all. `cmd/exrmanifest` prints the decoded table now rather than
+  a hex dump, and still shows the raw bytes for a manifest it cannot read.
+
+  Two things make that trustworthy rather than merely plausible, because a
+  misread of an undocumented format usually yields values that look fine. The
+  parse must land exactly on the last byte of the inflated body, which a field
+  of the wrong width will not do. And the gate compares against the reference
+  tool's output including the **last** row: delta encoding means a decoder
+  reading the IDs as absolute values is correct on row one and wrong on every
+  row after. Mutation 65 does exactly that and only that comparison kills it.
+
+  Two single-byte fields are carried without being named — they take one value
+  each in the only file available to read, so naming them would be a guess in an
+  exported field.
+
+### Not done, and why
+- **Writing a manifest.** Reading is the half that matters for interoperability.
+  Writing would mean emitting a format whose two unnamed fields cannot be set
+  from anything but a file that was read, and a format guess does not belong in
+  a writer. Same principle as the RGN reconstruction in the sibling repository.
+
+### Gate
+- 277 checks, 0 failures, 0 skipped. 65 mutations, 0 mismatches.
+
 ## [1.4.32] - 2026-08-22
 
 ### Changed

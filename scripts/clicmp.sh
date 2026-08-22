@@ -112,11 +112,27 @@ fi
 # This library has no idmanifest decoder, so the check is that the tool says so
 # rather than that it decodes. A tool that printed a plausible manifest it had
 # not decoded would be the worst outcome available here.
+# The manifest is decoded now, so the check is that our reading of an
+# undocumented format agrees with the reference tool's, field for field. Every
+# value below is taken from exrmanifest's own output for this file.
 out=$("$WORK/exrmanifest" "$REPO/exr/testdata/11.deep.exr" 2>&1)
-if echo "$out" | grep -q "idManifest" && echo "$out" | grep -qi "241 bytes"; then
-	echo "ok: exrmanifest reports the manifest attribute and its size without pretending to decode it"
+man_ok=1
+for want in \
+	"hashScheme: MurmurHash3_32" \
+	"encoding  : id" \
+	"channels  : particleid" \
+	"hashScheme: none" \
+	"523461226" \
+	"3739501011" \
+	"circle/medium blue" \
+	"circle/small yellow"; do
+	echo "$out" | grep -qF "$want" || { man_ok=0; echo "differ: exrmanifest output lacks '$want'"; }
+done
+# The IDs are delta-encoded, so a wrong accumulator is right on the first row
+# and wrong on every later one. Checking the last row is what catches that.
+if [ "$man_ok" = "1" ]; then
+	echo "ok: exrmanifest decodes the ID manifest to the same channels, hash schemes, encodings and ID-to-name rows that the reference tool prints, last delta-accumulated ID included"
 else
-	echo "differ: exrmanifest did not report the manifest: $(echo "$out" | head -1)"
 	fails=$((fails + 1))
 fi
 
