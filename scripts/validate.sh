@@ -2360,6 +2360,27 @@ else
 		fi
 	fi
 
+	# ---- the command-line tools, against the tools they are named after ---
+	#
+	# A tool named exrmakepreview that produces a different preview from
+	# exrmakepreview is wrong in the way that shows least: the file is valid,
+	# the attribute is the right size, every structural check passes, and the
+	# thumbnail simply is not the reference's. Ours differed on 2304 of 3072
+	# bytes — agreeing exactly at 0.18 and drifting further the brighter the
+	# sample, which is the range a single mid-grey smoke test would have called
+	# a pass. See scripts/clicmp.sh.
+	if out=$(bash scripts/clicmp.sh "$WORK/clicmp" 2>&1); then
+		while IFS= read -r line; do
+			case "$line" in
+				ok:*) pass "command-line tools: ${line#ok: }" ;;
+			esac
+		done <<<"$out"
+	elif [ $? -eq 77 ]; then
+		skip "command-line tools: $(echo "$out" | head -1)"
+	else
+		fail "command-line tools: $(echo "$out" | grep -m1 '^differ:' | cut -c1-140)"
+	fi
+
 	# ---- convenience APIs from the features list -------------------------
 	#
 	# Three entries the parity audit found missing, each gated the way the

@@ -2184,6 +2184,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "preview-tone-curve-loses-the-knee",
+      "codec": "core",
+      "description": "exrmakepreview drops the highlight knee, using the documentation's simplified gamma instead of the shipped tool's",
+      "spec": "The reference exrmakepreview applies an exposure multiplier of 2^2.47393, a soft knee above 1.0 — log((x-1)*0.184874+1)/0.184874 — and then pow(x, 0.4545)*84.66. OpenEXR's documentation gives the same expression without the knee, describing it as a simplified version of what exrdisplay does, and that simplification is what this library shipped: measured against the real binary, the two agree exactly at 0.18 and diverge everywhere brighter, 134 against 129 at 0.5 and 252 against 200 at 2.0. An EXR is scene-linear and unbounded, so the knee is the difference between a preview of a frame with a highlight in it and a preview of a white patch. Every structural check passes either way, which is why the gate compares sample values against the tool this command is named after.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrmakepreview/main.go",
+          "count": 1,
+          "old": "\t\tx = 1 + knee(x-1, 0.184874)",
+          "new": "\t\tx = x"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestUpdatePreviewImageLeavesThePixelsAlone"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrmakepreview/",
+          "run": "TestPreviewToneCurveMatchesTheReference"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

@@ -527,8 +527,22 @@ No C core API (`OpenEXRCore/`) and no cgo binding, which is a deliberate
 difference rather than an omission — this library exists to be pure Go — but
 callers porting C code should know it.
 
-**Command-line tools.** The reference ships `exrstdattr`, `exrmakepreview` and
-`exrmanifest`; this repository has no equivalent.
+~~**Command-line tools.**~~ All three exist and are gated against the reference
+tools of the same name, in v1.4.30. `cmd/` also carries `exr2aces`,
+`exrcheck`, `exrenvmap`, `exrheader`, `exrinfo`, `exrmaketiled`, `exrmetrics`,
+`exrmultipart` and `exrmultiview`.
+
+Building them found the defect that justifies the item. Our `exrmakepreview`
+used the tone curve OpenEXR's *documentation* gives — which the documentation
+itself describes as "a simplified version of what exrdisplay does" — while the
+shipped `exrmakepreview` binary applies a soft highlight knee on top. The two
+agree exactly at 0.18, the exposure pivot, and diverge further the brighter the
+sample: 129 against 134 at 0.5, 164 against 184 at 1.0, 200 against 252 at 2.0.
+2304 of 3072 preview bytes differed. Every structural check passed either way —
+valid file, right attribute size, right dimensions — and a smoke test at mid
+grey would have called it correct. An EXR is scene-linear and unbounded, so the
+knee is the difference between a preview of a frame with a highlight in it and a
+preview of a white patch.
 
 ~~**The RGBA convenience reader refuses a non-zero data window origin.**~~ Fixed
 in v1.4.26. The refusal was real and was measured before being fixed — "frame

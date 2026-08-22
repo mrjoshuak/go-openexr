@@ -15,13 +15,32 @@
 //	    --version   print version information
 //
 // The preview is built by box-downsampling the image's R, G and B channels to
-// the target size, then converting each linear sample to an 8-bit value the
-// way the reference tool does: clamp to [0, 1], then apply a 1/2.2 display
-// gamma. Alpha (or 1.0 if the image has none) is clamped and scaled linearly,
-// without the gamma step, since it is an opacity rather than a light
-// intensity. This is a deliberately simple tone reproduction — no exposure or
-// knee compression — matching what "clamp, then apply gamma" describes; a
-// very bright image will clip to white rather than compress toward it.
+// the target size, then converting each linear sample to an 8-bit value with
+// the same tone curve the reference exrmakepreview binary uses (OpenEXR's
+// src/bin/exrmakepreview/makePreview.cpp, function gamma()), at that
+// program's default exposure of 0 f-stops (this tool has no -e flag to
+// change it):
+//
+//	m = pow(2, 2.47393)                     // exposure-to-multiplier, fixed here
+//	x = max(0, sample * m)
+//	if x > 1: x = 1 + log(1 + (x-1)*0.184874) / 0.184874   // soft-knee highlight rolloff
+//	byte = truncate(clamp(pow(x, 0.4545) * 84.66, 0, 255)) // 0.4545 == 1/2.2
+//
+// This was verified pixel-for-pixel against the installed reference binary
+// (/opt/homebrew/bin/exrmakepreview, OpenEXR 3.4.14): a constant source of
+// (0.5, 0.4, 0.3) half-float produces preview bytes (129, 118, 105) from both
+// the reference and this implementation. An earlier version of this function
+// used the simpler `pow(5.5555*max(0,x), 0.4545)*84.66` formula from OpenEXR's
+// documentation (docs/ReadingAndWritingImageFiles.rst) — that formula is what
+// the docs' own makePreviewImage() example uses, and 5.5555 is the same
+// exposure multiplier (1/0.18) without the knee step, but it is not what the
+// shipped exrmakepreview binary actually does: it gave (134, 121, 106) on the
+// same input, visibly brighter because nothing compresses values above 1.0
+// before the gamma curve.
+//
+// Alpha (or 1.0 if the image has none) is clamped to [0, 1] and scaled
+// linearly to [0, 255], without the gamma step, matching the same reference:
+// it is an opacity rather than a light intensity.
 //
 // Two write paths exist, and the choice matters because they have different
 // costs and different risks:
@@ -333,16 +352,39 @@ func buildPreview(fb *exr.RGBAFrameBuffer, requestedWidth int) exr.Preview {
 	return exr.Preview{Width: uint32(targetW), Height: uint32(targetH), Pixels: pixels}
 }
 
-// gammaByte clamps a linear sample to [0, 1] and applies a 1/2.2 display
-// gamma before quantizing to 8 bits.
+// exposureMultiplier is pow(2, exposure+2.47393) at this tool's fixed
+// exposure of 0 f-stops — the same constant the reference exrmakepreview
+// computes at its default exposure. See the package doc comment.
+var exposureMultiplier = math.Pow(2, 2.47393)
+
+// gammaByte converts a linear sample to 8 bits using the reference
+// exrmakepreview's exact tone curve: an exposure multiplier, a soft-knee
+// rolloff for anything left above 1.0, then a 1/2.2 gamma rescaled into
+// [0, 255]. The cast to byte truncates rather than rounds, matching the
+// reference's (unsigned char) cast. See the package doc comment for the
+// formula, its provenance, and the empirical check against the installed
+// reference binary.
 func gammaByte(v float64) byte {
-	if v <= 0 {
-		return 0
+	x := v * exposureMultiplier
+	if x < 0 {
+		x = 0
 	}
-	if v >= 1 {
-		v = 1
+	if x > 1 {
+		x = 1 + knee(x-1, 0.184874)
 	}
-	return byteFromUnit(math.Pow(v, 1.0/2.2))
+	y := math.Pow(x, 0.4545) * 84.66
+	if y < 0 {
+		y = 0
+	}
+	if y > 255 {
+		y = 255
+	}
+	return byte(y)
+}
+
+// knee is the reference's soft highlight rolloff: log(1+x*f)/f.
+func knee(x, f float64) float64 {
+	return math.Log(x*f+1) / f
 }
 
 // linearByte clamps a sample to [0, 1] and quantizes it to 8 bits without a

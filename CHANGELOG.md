@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.30] - 2026-08-22
+
+### Fixed
+- **`cmd/exrmakepreview` produced a different preview from the tool it is named
+  after.** It used the tone curve OpenEXR's documentation gives, which that
+  documentation describes as "a simplified version of what exrdisplay does";
+  the shipped `exrmakepreview` applies a soft highlight knee above 1.0 as well.
+  Measured on constant fixtures, the two agree exactly at 0.18 — the exposure
+  pivot — and diverge further the brighter the sample: 129 against 134 at 0.5,
+  164 against 184 at 1.0, 200 against 252 at 2.0. **2304 of 3072 preview bytes
+  differed.**
+
+  Every structural check passed either way: valid file, right attribute size,
+  right dimensions. A smoke test at mid grey would have called it correct. An
+  EXR is scene-linear and unbounded, so the knee is the difference between a
+  preview of a frame with a highlight in it and a preview of a white patch.
+
+### Added
+- **`scripts/clicmp.sh`**, comparing `exrstdattr`, `exrmakepreview` and
+  `exrmanifest` against the libOpenEXR tools of the same name — the preview at
+  nine levels from 0 to 8.0, because the divergence above was zero at 0.18 and
+  grew with brightness, and one mid-grey fixture would have missed all of it.
+- `TestPreviewToneCurveMatchesTheReference`, whose expected values are measured
+  from the reference binary, so the curve is pinned for a contributor who does
+  not have libOpenEXR installed. Mutation 61 removes the knee.
+
+### Note on v1.4.29
+- That release's entry described only the whole-image convenience layer. The
+  commit also carried `cmd/exrstdattr`, `cmd/exrmakepreview` and
+  `cmd/exrmanifest` — 790 lines — which were swept in by a `git add -A` while
+  they were still being written, and were tagged without review, without a gate
+  line, and without being mentioned. They built and passed vet and staticcheck,
+  but the preview defect above was in that release and undetected. Recorded
+  because a changelog that omits what shipped is worth less than no changelog.
+
+### Gate
+- 274 checks, 0 failures, 0 skipped. 61 mutations, 0 mismatches.
+
 ## [1.4.29] - 2026-08-22
 
 ### Added

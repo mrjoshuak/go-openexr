@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# clicmp.sh compares this repository's command-line tools against the
+# libOpenEXR tools of the same name.
+#
+#   clicmp.sh <workdir>
+#
+# Prints one "ok"/"differ" line per comparison and exits non-zero if any
+# comparison differed. It is a separate script rather than inline gate code
+# because it needs a scratch tree and several fixtures per tool.
+#
+# The preview comparison is the reason this exists. A tool named
+# exrmakepreview that produces a different preview from exrmakepreview is
+# wrong in the way that matters least visibly: the file is valid, the
+# attribute is the right size, every structural check passes, and the
+# thumbnail simply does not look like the reference's. Ours diverged on 2304
+# of 3072 bytes until the highlight knee was added — agreeing exactly at 0.18
+# and drifting further the brighter the sample, which is precisely the range a
+# constant-colour smoke test at mid grey would have called a pass.
+set -u
+
+WORK="${1:?usage: clicmp.sh <workdir>}"
+mkdir -p "$WORK"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+fails=0
+
+need() { command -v "$1" >/dev/null 2>&1 || { echo "skip: $1 not installed"; exit 77; }; }
+need oiiotool
+need exrmakepreview
+need exrstdattr
+need exrheader
+
+for t in exrstdattr exrmakepreview exrmanifest; do
+	if ! (cd "$REPO" && go build -o "$WORK/$t" "./cmd/$t/"); then
+		echo "differ: $t did not build"
+		fails=$((fails + 1))
+	fi
+done
+[ "$fails" -gt 0 ] && exit 1
+
+# ---- exrmakepreview: the tone curve, sample by sample --------------------
+# Constant fixtures across the range, because the divergence was zero at 0.18
+# and grew with brightness. A single mid-grey fixture would have passed while
+# every highlight in a real frame came out wrong.
+prev_byte() {
+	python3 - "$1" <<'PY'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+pos = 8
+def rs():
+    global pos
+    s = pos
+    while d[pos] != 0:
+        pos += 1
+    o = d[s:pos].decode(); pos += 1
+    return o
+while True:
+    n = rs()
+    if n == '':
+        print("none"); break
+    rs()
+    sz = struct.unpack('<i', d[pos:pos+4])[0]; pos += 4
+    if n == 'preview':
+        print(d[pos+8]); break
+    pos += sz
+PY
+}
+
+for v in 0.0 0.05 0.1 0.18 0.25 0.5 1.0 2.0 8.0; do
+	oiiotool --pattern "constant:color=$v,$v,$v" 16x16 3 -d half -o "$WORK/c.exr" >/dev/null 2>&1
+	"$WORK/exrmakepreview" -w 8 "$WORK/c.exr" "$WORK/c_ours.exr" >/dev/null 2>&1
+	exrmakepreview -w 8 "$WORK/c.exr" "$WORK/c_ref.exr" >/dev/null 2>&1
+	a=$(prev_byte "$WORK/c_ours.exr")
+	b=$(prev_byte "$WORK/c_ref.exr")
+	if [ "$a" != "$b" ]; then
+		echo "differ: exrmakepreview at linear $v gives $a, the reference gives $b"
+		fails=$((fails + 1))
+	fi
+done
+[ "$fails" -eq 0 ] && echo "ok: exrmakepreview matches the reference's tone curve at 9 levels from 0 to 8.0, knee included"
+
+# ---- exrstdattr: the attributes land where the reference puts them -------
+oiiotool --pattern constant:color=0.5,0.4,0.3 32x32 3 -d half -o "$WORK/s.exr" >/dev/null 2>&1
+"$WORK/exrstdattr" -owner "gate" -string k v "$WORK/s.exr" "$WORK/s_ours.exr" >/dev/null 2>&1
+exrstdattr -owner "gate" -string k v "$WORK/s.exr" "$WORK/s_ref.exr" >/dev/null 2>&1
+ours=$(exrheader "$WORK/s_ours.exr" 2>&1 | grep -E '^(owner|k) ' | sort)
+ref=$(exrheader "$WORK/s_ref.exr" 2>&1 | grep -E '^(owner|k) ' | sort)
+if [ "$ours" = "$ref" ] && [ -n "$ours" ]; then
+	echo "ok: exrstdattr writes attributes the reference reads identically to its own"
+else
+	echo "differ: exrstdattr — ours [$ours] reference [$ref]"
+	fails=$((fails + 1))
+fi
+
+# ---- exrmanifest: reports what is there, invents nothing -----------------
+# This library has no idmanifest decoder, so the check is that the tool says so
+# rather than that it decodes. A tool that printed a plausible manifest it had
+# not decoded would be the worst outcome available here.
+out=$("$WORK/exrmanifest" "$REPO/exr/testdata/11.deep.exr" 2>&1)
+if echo "$out" | grep -q "idManifest" && echo "$out" | grep -qi "241 bytes"; then
+	echo "ok: exrmanifest reports the manifest attribute and its size without pretending to decode it"
+else
+	echo "differ: exrmanifest did not report the manifest: $(echo "$out" | head -1)"
+	fails=$((fails + 1))
+fi
+
+exit $((fails > 0))
