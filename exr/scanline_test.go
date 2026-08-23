@@ -18,6 +18,18 @@ func newMockWriteSeeker() *mockWriteSeeker {
 	return &mockWriteSeeker{data: make([]byte, 0, 1024)}
 }
 
+// reset empties the buffer while keeping its capacity, so a benchmark can write
+// repeatedly without paying to grow it each time.
+//
+// It starts at 1 KiB and doubles, so producing a 2 MB image reallocates and
+// copies about eleven times per write. That is harness cost, and leaving it
+// inside a timed loop is how BenchmarkWrite_* came to spend more time on its
+// own buffer than on the encoder.
+func (m *mockWriteSeeker) reset() {
+	m.data = m.data[:0]
+	m.pos = 0
+}
+
 func (m *mockWriteSeeker) Write(p []byte) (n int, err error) {
 	// Extend buffer if needed
 	needed := int(m.pos) + len(p)

@@ -54,11 +54,20 @@ func benchmarkWriteImage(b *testing.B, cfg BenchmarkConfig) {
 		}
 	}
 
+	// The destination is created once and reset between writes, keeping its
+	// capacity. Creating it inside the loop meant every iteration grew a 1 KiB
+	// buffer to two megabytes by doubling — about eleven reallocations and
+	// copies — and that cost was being reported as encoder time. Constructing
+	// the writer stays inside the loop, because that is per-file work a caller
+	// genuinely pays for each frame.
+	ws := newMockWriteSeeker()
+	ws.data = make([]byte, 0, cfg.Width*cfg.Height*8+4096)
+
 	b.ResetTimer()
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		ws := newMockWriteSeeker()
+		ws.reset()
 		sw, err := NewScanlineWriter(ws, h)
 		if err != nil {
 			b.Fatalf("NewScanlineWriter() error = %v", err)

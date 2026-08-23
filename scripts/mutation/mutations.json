@@ -2309,6 +2309,37 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "zip-fast-path-skips-the-checksum",
+      "codec": "ZIP",
+      "description": "The fast inflate path returns without comparing the Adler-32 trailer",
+      "spec": "RFC 1950 puts a big-endian Adler-32 of the uncompressed data in the last four bytes of a zlib stream, and it is the only integrity check an EXR chunk carries. The fast path exists to compute that checksum more cheaply than the zlib wrapper does — 33% of a read at one core — and the cheapest possible version of that optimisation is to stop computing it, which is faster still and silently turns a corruption detector into nothing. A stream whose payload is intact and whose trailer is wrong inflates to exactly the right length, so nothing but the comparison distinguishes it from a good file.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/zip.go",
+          "count": 1,
+          "old": "\tif adler32Fast(dst) != want {\n\t\treturn ErrZIPCorrupted\n\t}",
+          "new": "\tif false && adler32Fast(dst) != want {\n\t\treturn ErrZIPCorrupted\n\t}"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestZIPRoundTrip"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestZIPFastPathStillDetectsCorruption"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

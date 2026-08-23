@@ -1195,8 +1195,14 @@ func (w *ScanlineWriter) writePixelsSequential(y1, y2 int) error {
 
 		data = storeUncompressed(data, rawData, comp)
 
-		if err := w.writer.WriteChunk(int32(chunkStart), data); err != nil {
-			return err
+		writeErr := w.writer.WriteChunk(int32(chunkStart), data)
+		// After the write, never before: storeUncompressed may have returned
+		// rawData itself as the payload, and WriteChunk is what consumes it.
+		// It writes the bytes straight out and keeps only an offset, so nothing
+		// holds either slice once it returns.
+		releaseChunkOut(rawData)
+		if writeErr != nil {
+			return writeErr
 		}
 
 		y = chunkEnd + 1
@@ -1306,8 +1312,17 @@ func (w *ScanlineWriter) writePixelsParallel(y1, y2, minY, maxY int, comp Compre
 			return chunk.err
 		}
 		idx := (chunk.chunkStart - int(w.dataWindow.Min.Y)) / comp.ScanlinesPerChunk()
-		if err := w.writer.WriteChunkPartAt(0, idx, int32(chunk.chunkStart), chunk.compressed); err != nil {
-			return err
+		writeErr := w.writer.WriteChunkPartAt(0, idx, int32(chunk.chunkStart), chunk.compressed)
+		// After the write, for the same reason the sequential path releases
+		// after its write: chunk.compressed may be chunk.rawData itself when
+		// compression did not shrink the data, and WriteChunkPartAt is what
+		// consumes it. Doing this here rather than at the end of the
+		// compression phase is also what keeps the pool from being handed a
+		// buffer that a later chunk in this loop still refers to.
+		releaseChunkOut(chunk.rawData)
+		chunk.rawData = nil
+		if writeErr != nil {
+			return writeErr
 		}
 	}
 
@@ -1327,7 +1342,11 @@ func (w *ScanlineWriter) encodeUncompressedChunk(y1, y2 int) ([]byte, error) {
 	}
 
 	// Allocate output buffer directly
-	output := make([]byte, bufSize)
+	// Pooled: this was allocated per chunk and measured at 50% of the write
+	// path's allocations. Ownership passes to the caller, which releases it
+	// after WriteChunk — not before, because storeUncompressed may hand this
+	// very buffer back as the chunk payload when compression did not shrink it.
+	output := getChunkOut(bufSize)
 
 	// Channels should be sorted by name
 	sortedChannels := w.channelList.SortedByName()
@@ -1408,7 +1427,14 @@ func (w *ScanlineWriter) compressRLE(data []byte) []byte {
 func (w *ScanlineWriter) compressZIP(data []byte) ([]byte, error) {
 	// Reorder into [even | odd] halves, then predict over the reordered
 	// stream (see predictor.DeconstructBytes for why the order matters).
-	scratch := make([]byte, len(data))
+	//
+	// The scratch buffer is pooled: it was allocated per chunk and measured at
+	// 48% of the write path's allocations. It cannot escape — ZIPCompressLevel
+	// only writes it into a zlib writer and returns a separate slice — so
+	// releasing it on return is unconditional, with none of the provenance
+	// question the read path's aliasing branches raise.
+	scratch := getChunkOut(len(data))
+	defer releaseChunkOut(scratch)
 	predictor.DeconstructBytes(scratch, data)
 
 	// zlib compress with configured level

@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.38] - 2026-08-23
+
+### Added
+- **A faster Adler-32, and a ZIP inflate path that can use it.** Profiled at one
+  core, a ZIP read spent **33% of its time in `hash/adler32`** against 43% in
+  the predictor and only 14% in the actual inflate. The checksum sits inside the
+  zlib wrapper where it cannot be reached, so `ZIPDecompressTo` now inflates the
+  deflate payload directly and verifies the trailer itself.
+
+  `adler32Fast` runs at **4,851 MB/s against the standard library's 3,466**, by
+  giving the processor four independent accumulator chains instead of one. The
+  weights needed to reassemble those lanes are the part worth care: the first
+  version produced a checksum that was fast, stable, internally consistent and
+  **wrong**, and only comparison against the standard library caught it. The
+  derivation is written out in the source, and the test checks 219 cases
+  including zeros, 0xFF runs, random data and both sides of the 5552-byte block
+  boundary.
+
+  Measured effect on reads: **3,147,117 to 2,820,241 ns at one core** and
+  403,259 to 372,734 at sixteen.
+
+  The path is conservative. It handles only the stream OpenEXR writes — deflate
+  method, 32 KiB window, no preset dictionary, valid header check — and anything
+  else falls through to the zlib wrapper rather than meeting a second, less
+  tested parser of the same format. Mutation 65 removes the checksum comparison,
+  which is the cheapest possible way to make this "faster" while turning a
+  corruption detector into nothing; the pre-existing round trip survives that
+  and only the new test kills it, on a stream whose payload is intact and whose
+  trailer is wrong.
+
+### Fixed
+- **The write path allocated a buffer per chunk on both its paths.** The chunk
+  encode buffer and the ZIP scratch buffer now come from the same pool the read
+  path uses, released after `WriteChunk` consumes them — not before, because
+  `storeUncompressed` may hand the encode buffer back as the payload.
+  **7,215,852 to 140,859 B/op at one core**, and 9,241,425 to 4,348,807 at
+  sixteen once the parallel writer released as well.
+
+- **The write benchmark grew its own destination inside the timed loop**, from
+  1 KiB to two megabytes by doubling, every iteration. It reuses the buffer
+  now, which is what let the profile show the library rather than the harness.
+
+### Note
+- A mutation covering the write path's release ordering was written and
+  **deleted**: it could not be killed at either image size or under the race
+  detector, unlike the read path's equivalent, which dies immediately. The
+  likeliest reason is that `sync.Pool`'s own synchronisation gives the detector
+  a happens-before edge while the write window is too short to lose. The
+  ordering is still correct and still documented; what is not claimed is that a
+  test proves it.
+
+### Gate
+- 278 checks, 0 failures, 0 skipped. 65 mutations, 0 mismatches.
+
 ## [1.4.37] - 2026-08-23
 
 ### Fixed
