@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.34] - 2026-08-22
+
+### Fixed
+- **The mutation harness aborted on the arm64 CI runner**, calling a test it
+  could not execute a test that does not exist. Mutation 56 pins its tests to
+  `GOARCH=amd64`, because the defect it applies lives in amd64 assembly that no
+  other architecture compiles. On a Linux arm64 host `go test` builds that
+  binary and cannot run it, so no test name is ever reported — which is exactly
+  what a missing test looks like, and v1.4.26's notfound-is-an-error check
+  stopped the run.
+
+  This machine has an emulator and the amd64 runner is native, so the case
+  could only appear on the third configuration.
+
+  The distinction is drawn from a guarantee rather than from matching an error
+  string, since the string could not be observed from here: every test name in
+  the manifest is verified against the source before any mutation is applied,
+  so a name that reports notfound at run time under a foreign GOARCH cannot be
+  a missing test. It is reported as an `ARCH` line naming the job that does run
+  it, not skipped silently — a mutation quietly skipped everywhere verifies
+  nothing, which was the whole point of v1.4.26.
+
+### Gate
+- 277 checks, 0 failures, 0 skipped. 65 mutations, 0 mismatches.
+
 ## [1.4.33] - 2026-08-22
 
 ### Added
