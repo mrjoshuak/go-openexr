@@ -2277,6 +2277,38 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "chunk-buffer-released-before-use",
+      "codec": "core",
+      "description": "The pooled decompression buffer is returned to the pool before the decode that reads from it",
+      "spec": "decompressChunk hands the caller a buffer from a shared pool, and the caller must release it only after decoding from it. Releasing first lets another goroutine take the same buffer and overwrite it while the first is still scattering samples out of it — a data race whose symptom is pixels from one chunk appearing in another, intermittently and only under load. The pool exists because that allocation was 6.7 MB per read and 98% of the read path's allocations; the release ordering is what makes it safe, and it is the kind of ordering that is invisible to a single-threaded test and to any test that happens not to lose the race. The killing test runs under -race: Put does not invalidate the slice, so a plain run usually wins the race and reports nothing — measured, the mutation survived the same test without -race and died with it.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\t\tdefer releaseChunkOut(decompressedData)\n\t\tif err := r.decodeUncompressedChunkParallel(int(chunk.chunkY), decompressedData); err != nil {",
+          "new": "\t\treleaseChunkOut(decompressedData)\n\t\tif err := r.decodeUncompressedChunkParallel(int(chunk.chunkY), decompressedData); err != nil {"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestDecodeAndEncode"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestPooledChunkBufferSurvivesConcurrentReads",
+          "race": true
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

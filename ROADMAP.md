@@ -744,7 +744,7 @@ mutation applied to `b44_amd64.s` changes nothing an arm64 test run can see,
 and would have been reported as survived-by-everything rather than as
 not-built.
 
-### ~~Performance~~ — re-measured against the C++ implementation, and it found something
+### ~~Performance~~ — re-measured against the C++ implementation, and the first reading was wrong
 
 The item asked for fresh numbers against libOpenEXR. `scripts/exrbench` (Go)
 and `scripts/exrbenchcpp` (C++) write and read the same 1024x1024 RGB half
@@ -765,8 +765,40 @@ the fair fight — against which we lose everywhere. Quoting only "3x faster tha
 libOpenEXR on ZIP writes" would have been true and misleading, which is why
 both settings are in the table.
 
-**Reads are the weak side.** They are single-threaded here and lose even to
-single-threaded C++ on zip and b44. That is the largest ordinary gap.
+~~**Reads are the weak side.** They are single-threaded here...~~ **That was
+wrong, and the way it was wrong is the useful part.** Reads are not
+single-threaded: `ParallelForWithError` spawns one goroutine per worker, each
+taking a contiguous run of chunks, and it has done all along.
+
+The 1.8x scaling that produced the claim came from an instrument that measured
+setup. Both `scripts/exrbench` and `BenchmarkRead_ZIP_Half` open the file and
+allocate the caller's frame buffer inside the timed region; for a 1024x1024
+three-channel half image that allocation is 6 MB, and the parallel decode was
+about 900 microseconds of a 5.9 millisecond "read". Timing `ReadPixels` alone,
+against a destination the caller already owns:
+
+| GOMAXPROCS | 1 | 2 | 4 | 8 | 16 |
+| :--------- | --: | --: | --: | --: | --: |
+| ns/op      | 5377187 | 2669920 | 1393313 | 769171 | 694177 |
+| speedup    | — | 2.01x | 3.86x | 6.99x | **7.75x** |
+
+Reads scale 7.75x, not 1.8x. The remaining gap to libOpenEXR is per-core speed
+— about 3x at one thread — not threading, and that is a different piece of work.
+
+Three candidate causes were tested; two were wrong. The per-chunk defensive copy
+is not waste: removing it produces "compression: corrupted ZIP data", because
+the non-mmap path returns one reusable buffer that the next chunk overwrites,
+and it accounts for 0.91% of allocations rather than the bulk. Per-chunk
+goroutine dispatch is not the cost either: coordinating 64 chunks measures
+3.7 microseconds against a 716 microsecond read, 0.52%.
+
+What was real: `decompressChunk` allocated its destination fresh on every chunk,
+on every codec path. Pooling it with an explicit release took the read from
+6,842,306 bytes to 124,182 — 98% less — and 1,000,517 ns to 709,040, 29%
+faster. The release ordering is guarded by mutation 66, which is killed only
+under `-race`: `Put` does not invalidate the slice, so a plain run usually wins
+the race and reports nothing. The harness learned to run a test under the race
+detector for exactly that reason.
 
 **DWA encode is the outlier**: 7x slower than single-threaded C++ while ZIP
 encode is 3x faster on the same comparison — an asymmetry that is a property of

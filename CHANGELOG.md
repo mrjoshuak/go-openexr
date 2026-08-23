@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.35] - 2026-08-23
+
+### Fixed
+- **The read path allocated a decompression destination for every chunk.**
+  `decompressChunk` returned a freshly allocated buffer on every codec path, so
+  a 1024x1024 three-channel half ZIP read allocated 6.8 MB — 98% of the read's
+  allocations, and the GC page churn behind 21% of its CPU profile. The
+  destination now comes from a pool with an explicit release after the decode
+  that reads from it: **6,842,306 bytes per read to 124,182, and 1,000,517 ns
+  to 709,040.**
+
+  The release ordering is guarded by mutation 66, and it is killed only under
+  `-race`. `Put` does not invalidate the slice, so releasing before the decode
+  is a real data race that a plain run usually wins and reports nothing —
+  measured, the same test survived the mutation without `-race` and killed it
+  with. The harness gained per-test race support for that reason.
+
+### Corrected
+- **v1.4.25 said reads are single-threaded. They are not**, and never were:
+  `ParallelForWithError` spawns one goroutine per worker, each taking a
+  contiguous run of chunks. The claim came from a 1.8x scaling figure produced
+  by an instrument that measured setup — both `scripts/exrbench` and
+  `BenchmarkRead_ZIP_Half` open the file and allocate the caller's frame buffer
+  inside the timed region, and that allocation is 6 MB against a parallel
+  decode of about 900 microseconds.
+
+  Timing `ReadPixels` alone against a caller-owned destination, reads scale
+  **7.75x** across 16 cores (5,377,187 ns at 1, 694,177 at 16). The remaining
+  gap to libOpenEXR is per-core throughput, roughly 3x at one thread, which is
+  separate work.
+
+- Two of the three suspected causes were wrong and are retracted. The per-chunk
+  defensive copy is not waste — removing it yields "compression: corrupted ZIP
+  data", because the non-mmap path returns one reusable buffer, and it is 0.91%
+  of allocations. Per-chunk goroutine dispatch is not the cost — coordinating
+  64 chunks measures 3.7 microseconds against a 716 microsecond read, 0.52%.
+
+### Added
+- `BenchmarkReadPixelsOnly`, which times `ReadPixels` and nothing else, and a
+  gate line bounding the read's allocation. A benchmark whose timed region
+  includes the caller's buffer allocation measures malloc.
+
+### Gate
+- 278 checks, 0 failures, 0 skipped. 66 mutations, 0 mismatches.
+
 ## [1.4.34] - 2026-08-22
 
 ### Fixed

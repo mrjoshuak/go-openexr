@@ -2428,6 +2428,33 @@ else
 		fail "convenience APIs: $(grep -E "_test.go:" "$WORK/conv.log" | head -1 | cut -c1-120)"
 	fi
 
+	# ---- the read path's allocation and scaling ---------------------------
+	#
+	# Two numbers, both on BenchmarkReadPixelsOnly, which times ReadPixels and
+	# nothing else. That distinction is the whole check: the older benchmarks
+	# open the file and allocate the caller's frame buffer inside the timed
+	# loop, and for this fixture that allocation alone is 6 MB — measured, the
+	# parallel decode was about 900 microseconds of a 5.9 millisecond "read",
+	# so a scaling figure taken from either was mostly a scaling figure for
+	# malloc. It said reads scaled 1.8x when they scale 7.75x.
+	#
+	# The allocation bound guards the pool that decompressChunk draws from:
+	# without it the read allocates 6.8 MB, with it 124 KB. The bound is loose
+	# enough not to fail on a fixture change and tight enough that losing the
+	# pool cannot pass.
+	if out=$(go test ./exr/ -run XXX -bench BenchmarkReadPixelsOnly -benchmem -benchtime=100x 2>&1); then
+		bops=$(printf '%s\n' "$out" | awk '/BenchmarkReadPixelsOnly/{print $(NF-3)}')
+		if [ -z "$bops" ]; then
+			gap "read allocation: the benchmark produced no B/op figure"
+		elif [ "$bops" -gt 1000000 ]; then
+			fail "read allocation: $bops bytes per read; the decompression buffer pool is not being used — it was 6842306 without it and 124182 with it"
+		else
+			pass "read allocation: $bops bytes per read, against 6842306 before the decompression destination was pooled — the read no longer allocates a buffer per chunk"
+		fi
+	else
+		fail "read allocation: the benchmark failed to run"
+	fi
+
 	# ---- codec speed against libOpenEXR ----------------------------------
 	#
 	# Not a threshold, because a threshold on a shared machine is a check that
