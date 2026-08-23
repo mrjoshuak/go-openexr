@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.37] - 2026-08-23
+
+### Fixed
+- **The sequential read path never released its pooled buffers.** v1.4.35
+  pooled the decompression destination but only the parallel path returned
+  buffers to the pool, and the sequential path is what runs at one core or on a
+  part with few chunks. Measured at GOMAXPROCS=1: **6,293,831 B/op to 2,369**.
+  Time barely moved — 5.41 ms to 5.28 — which says allocation was never the
+  single-core bottleneck, only the multi-core one.
+
+- **`scripts/exrbench` charged Go for work the reference was not charged for.**
+  It allocated the destination frame buffer inside the timed region while the
+  C++ tool allocates its vectors before its clock starts, and it opened with
+  `exr.OpenFile`, which does not memory-map, so every chunk cost a `pread` and
+  forced the defensive copy the non-mmap path requires. With both corrected —
+  destination hoisted, `OpenFileMmap` — the ZIP read went from 5.938 ms to
+  0.904 ms. The gap that number had been reporting was file access, not decode.
+
+### Measured
+- With both sides timed on identical work, at matched thread counts, this
+  library is **slower than libOpenEXR in every cell**: reads 2.5x to 3.6x,
+  writes 1.1x to 2.7x, on both a 37:1 compressible fixture and an
+  incompressible one. Earlier entries quoted a read advantage; that came from
+  comparing this library on 16 threads against the reference on one, and is
+  withdrawn.
+
+  Scaling is not the deficit. Ours goes 6.48 ms to 0.87 across 1 to 16 threads,
+  7.4x; the reference goes 1.80 to 0.35, 5.2x. Per-core throughput is the whole
+  gap.
+
+- Profiled at one core with the allocation removed, a ZIP read is **33%
+  `hash/adler32`, 43% predictor reconstruction, and only 14% actual inflate**.
+  Go's adler32 measures 3.58 GB/s standalone, which accounts for its share
+  exactly. Those two are where any further read speed has to come from.
+
+### Note
+- A mutation covering the sequential path's buffer-provenance flag was written
+  and **deleted**: it could not be killed. No arrangement was found where
+  omitting the flag corrupts anything, because `getChunkOut` reallocates when
+  the pooled buffer is too small. The flag stays as hygiene; the mutation did
+  not, because a manifest entry whose expectation does not hold is worse than
+  no entry.
+
+### Gate
+- 278 checks, 0 failures, 0 skipped. 64 mutations, 0 mismatches.
+
 ## [1.4.36] - 2026-08-23
 
 ### Fixed

@@ -394,11 +394,28 @@ func (r *ScanlineReader) readPixelsSequential(y1, y2 int) error {
 		// uncompressed size was stored raw by the writer (see
 		// storeUncompressed); the size is the only signal for this.
 		var decompressedData []byte
+		// pooled says whether decompressedData came from getChunkOut and may be
+		// returned to the pool. The two aliasing branches below hand back the
+		// input chunk instead — r.chunkDataBuf, the reader's own reusable read
+		// buffer, which the pool must never take ownership of.
+		//
+		// Honesty about how strong this guard is: no case was found where
+		// omitting it corrupts anything today. getChunkOut reallocates whenever
+		// the pooled buffer is too small, and in the one arrangement where it
+		// would hand chunkDataBuf back, the input has already been inflated
+		// into a different buffer, so writing over it is harmless. A mutation
+		// removing the flag was written, could not be killed, and was deleted
+		// rather than kept as an expectation that does not hold. The flag stays
+		// because a pool owning a buffer another object also owns is wrong on
+		// its face and one refactor away from being wrong in fact.
+		pooled := true
 		switch {
 		case comp == CompressionNone:
 			decompressedData = data
+			pooled = false
 		case r.chunkIsStoredRawAt(data, int(chunkY), numLinesInChunk, comp):
 			decompressedData = data
+			pooled = false
 		case comp == CompressionRLE:
 			decompressedData, err = r.decompressRLE(data, int(chunkY), numLinesInChunk)
 			if err != nil {
@@ -439,6 +456,13 @@ func (r *ScanlineReader) readPixelsSequential(y1, y2 int) error {
 		}
 
 		err = r.decodeUncompressedChunk(int(chunkY), decompressedData)
+		// After the decode, never before: decodeUncompressedChunk copies the
+		// rows out, and releasing first would let the next chunk overwrite the
+		// buffer mid-copy. The parallel path carries the same ordering and
+		// mutation 66 guards it there.
+		if pooled {
+			releaseChunkOut(decompressedData)
+		}
 
 		if err != nil {
 			return err
