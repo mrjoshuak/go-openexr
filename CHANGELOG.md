@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.36] - 2026-08-23
+
+### Fixed
+- **The read benchmarks measured themselves.** `benchmarkReadImage` opened the
+  file and allocated the caller's destination frame buffer inside its timed
+  loop, so every `BenchmarkRead_*` reported mostly harness. Measured with a
+  floor benchmark that does that setup and no read at all: **3,479,521 B/op and
+  201,710 ns/op of the 4,619,786 and 722,941 attributed to the "read"** — three
+  quarters of the allocation and a quarter of the time.
+
+  That is not a cosmetic complaint. The mismeasurement produced a scaling figure
+  of 1.8x for a path that scales 7.5x, and that figure was published in v1.4.25
+  as "reads are single-threaded" — a claim about the library drawn from a
+  property of its benchmark. Under-2MB was also arithmetically unreachable on
+  that instrument whatever the library did, since the floor alone is 3.4 MB.
+
+  The setup now happens once, outside the timer. What is timed is one frame's
+  read into a destination the caller already owns, which is what the name says
+  and what a caller reading a sequence does. On the same benchmark:
+  **7,660,142 B/op to 100,336, and 1 to 16 cores now 3,147,117 to 421,258 ns —
+  7.47x.** Numbers from before this change are not comparable with numbers
+  after it.
+
+### Added
+- `BenchmarkReadHarnessFloor`, which performs the setup and no read, so the
+  share of any read benchmark that belongs to the harness stays a number rather
+  than an argument. It is what established that the old target was impossible.
+
+### Gate
+- 278 checks, 0 failures, 0 skipped. 66 mutations, 0 mismatches.
+
 ## [1.4.35] - 2026-08-23
 
 ### Fixed

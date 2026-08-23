@@ -113,24 +113,38 @@ func benchmarkReadImage(b *testing.B, cfg BenchmarkConfig) {
 
 	data := ws.Bytes()
 
+	// Opening the file and allocating the destination happen once, outside the
+	// timer. They were inside it until v1.4.36, and that made every benchmark
+	// in this family measure mostly itself: a floor benchmark doing this setup
+	// and no read at all reported 3,479,521 B/op and 201,710 ns/op, against the
+	// 4,619,786 B/op and 722,941 ns/op reported for the full "read". Three
+	// quarters of the allocation and a quarter of the time were the harness.
+	//
+	// That mismeasurement had consequences. It produced a scaling figure of
+	// 1.8x for a read path that scales 7.7x, and that figure was published as
+	// "reads are single-threaded" in v1.4.25 — a claim about the library drawn
+	// from a property of its benchmark.
+	//
+	// What is timed now is one frame's read into a destination the caller
+	// already owns, which is both what the name says and what a caller reading
+	// a sequence actually does. Numbers from before this change are not
+	// comparable with numbers after it.
+	reader := &readerAtWrapper{bytes.NewReader(data)}
+	f, err := OpenReader(reader, int64(len(data)))
+	if err != nil {
+		b.Fatalf("OpenReader() error = %v", err)
+	}
+	sr, err := NewScanlineReader(f)
+	if err != nil {
+		b.Fatalf("NewScanlineReader() error = %v", err)
+	}
+	readFB, _ := AllocateChannels(sr.Header().Channels(), sr.DataWindow())
+	sr.SetFrameBuffer(readFB)
+
 	b.ResetTimer()
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		reader := &readerAtWrapper{bytes.NewReader(data)}
-		f, err := OpenReader(reader, int64(len(data)))
-		if err != nil {
-			b.Fatalf("OpenReader() error = %v", err)
-		}
-
-		sr, err := NewScanlineReader(f)
-		if err != nil {
-			b.Fatalf("NewScanlineReader() error = %v", err)
-		}
-
-		readFB, _ := AllocateChannels(sr.Header().Channels(), sr.DataWindow())
-		sr.SetFrameBuffer(readFB)
-
 		if err := sr.ReadPixels(0, cfg.Height-1); err != nil {
 			b.Fatalf("ReadPixels() error = %v", err)
 		}
