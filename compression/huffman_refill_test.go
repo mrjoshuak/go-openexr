@@ -1,0 +1,240 @@
+package compression
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+)
+
+// The tests in this file hold FastHufDecoder to bit streams written out from
+// the format's own rules, never by this package's encoder: the code book is a
+// transcription of hufCanonicalCodeTable and the bits are laid down most
+// significant first, as hufEncode's outputBits does.
+//
+// They exist because of a defect no round trip in this package could see. The
+// decoder moved bits from its back buffer to its front buffer once per symbol.
+// A move that emptied the back buffer could leave fewer bits in front than the
+// next code needed while the rest of the input was still unread; the lookup
+// then failed, the loop took the branch meant for end-of-stream padding, and
+// DecodeIntoWithBits returned nil with the rest of the caller's buffer
+// untouched. It takes codes longer than about 22 bits to get there, which the
+// small images in the test corpus never produce and a 4096-pixel-wide chunk of
+// real footage does.
+
+// refCanonicalCodes assigns canonical codes as ImfHuf.cpp's
+// hufCanonicalCodeTable does:
+//
+//	for (l = 58; l > 0; --l) { nc = (c + n[l]) >> 1; n[l] = c; c = nc; }
+//	for (i = 0; i < HUF_ENCSIZE; ++i)
+//	    if (l = hcode[i]) hcode[i] = l | (n[l]++ << 6);
+func refCanonicalCodes(lengths []int) []uint64 {
+	var n [59]uint64
+	for _, l := range lengths {
+		n[l]++
+	}
+	c := uint64(0)
+	for l := 58; l > 0; l-- {
+		nc := (c + n[l]) >> 1
+		n[l] = c
+		c = nc
+	}
+	codes := make([]uint64, len(lengths))
+	for i, l := range lengths {
+		if l == 0 {
+			continue
+		}
+		codes[i] = n[l]
+		n[l]++
+	}
+	return codes
+}
+
+// refBits writes a bit stream most significant bit first.
+type refBits struct {
+	buf []byte
+	n   int
+}
+
+func (w *refBits) put(v uint64, bits int) {
+	for i := bits - 1; i >= 0; i-- {
+		if w.n%8 == 0 {
+			w.buf = append(w.buf, 0)
+		}
+		if v>>uint(i)&1 == 1 {
+			w.buf[w.n/8] |= 0x80 >> uint(w.n%8)
+		}
+		w.n++
+	}
+}
+
+// hufLadder returns the code lengths 1, 2, ..., m-1, m, m: the complete code
+// book with the longest codes a given maximum allows. Symbol 0 is one bit, so
+// a run of it moves everything after it along the stream a bit at a time.
+func hufLadder(m int) []int {
+	lengths := make([]int, m+1)
+	for i := range lengths {
+		lengths[i] = min(i+1, m)
+	}
+	return lengths
+}
+
+// TestFastHufDecoderRefillsUntilACodeFits is the case from the report that
+// found the defect (issue 8).
+//
+// With lengths 1, 2, ..., 25, 26, 26 the canonical rule gives symbol 25 the
+// 26-bit code of all zeros: n[26] is 2, so start[26] = 0, and every shorter
+// length starts at 1. Five of them are 130 zero bits, 17 bytes with 6 bits of
+// padding.
+//
+// Two 64-bit words are loaded. After four symbols 104 bits are gone, 24 remain,
+// and the one byte still unread holds the last two bits of the fifth code.
+func TestFastHufDecoderRefillsUntilACodeFits(t *testing.T) {
+	lengths := hufLadder(26)
+	if codes := refCanonicalCodes(lengths); codes[25] != 0 || lengths[25] != 26 {
+		t.Fatalf("symbol 25 has code %d of %d bits, want 26 zero bits", codes[25], lengths[25])
+	}
+	stream := make([]byte, 17)
+	want := []uint16{25, 25, 25, 25, 25}
+
+	t.Run("DecodeIntoWithBits", func(t *testing.T) {
+		d, err := GetFastHufDecoderWithBounds(lengths, 0, 26)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer PutFastHufDecoder(d)
+
+		got := make([]uint16, len(want))
+		if err := d.DecodeIntoWithBits(stream, got, 130, 26); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("got %v, err %v, want %v", got, err, want)
+		}
+	})
+
+	t.Run("DecodeInto", func(t *testing.T) {
+		d, err := GetFastHufDecoderWithBounds(lengths, 0, 26)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer PutFastHufDecoder(d)
+
+		got := make([]uint16, len(want))
+		if err := d.DecodeInto(stream, got); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("got %v, err %v, want %v", got, err, want)
+		}
+	})
+}
+
+// TestFastHufDecoderReadsLongCodesAtEveryAlignment puts long codes, and the
+// eight-bit count that follows a run code, at every position relative to the
+// decoder's 64-bit words, for code books up to the format's 58-bit limit.
+//
+// The run code is the highest symbol, as it is in a PIZ or DWA block, and here
+// it is also one of the two longest codes, so its count is read when the front
+// buffer is at its emptiest.
+func TestFastHufDecoderReadsLongCodesAtEveryAlignment(t *testing.T) {
+	for _, m := range []int{15, 22, 26, 33, 47, 58} {
+		lengths := hufLadder(m)
+		codes := refCanonicalCodes(lengths)
+		long, rle := m-1, m
+
+		for pad := 0; pad < 72; pad++ {
+			name := fmt.Sprintf("max%d/pad%d", m, pad)
+
+			var w refBits
+			var want []uint16
+			lit := func(s int) {
+				w.put(codes[s], lengths[s])
+				want = append(want, uint16(s))
+			}
+			run := func(count int) {
+				w.put(codes[rle], lengths[rle])
+				w.put(uint64(count), 8)
+				for range count {
+					want = append(want, want[len(want)-1])
+				}
+			}
+			for range pad {
+				lit(0)
+			}
+			for range 3 {
+				lit(long)
+				lit(long)
+				run(3)
+				lit(m - 2)
+				lit(long)
+				lit(m / 2)
+				run(200)
+				lit(long)
+				lit(1)
+				lit(long)
+				lit(long)
+				lit(long)
+			}
+
+			d, err := GetFastHufDecoderWithBounds(lengths, 0, m)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			got := make([]uint16, len(want))
+			err = d.DecodeIntoWithBits(w.buf, got, w.n, rle)
+			PutFastHufDecoder(d)
+			if err != nil {
+				t.Fatalf("%s: DecodeIntoWithBits: %v", name, err)
+			}
+			if i := firstDifference(got, want); i >= 0 {
+				t.Fatalf("%s: DecodeIntoWithBits: value %d of %d is %d, want %d",
+					name, i, len(want), got[i], want[i])
+			}
+		}
+	}
+}
+
+// TestFastHufDecoderDecodeIntoReadsLongCodesAtEveryAlignment is the same sweep
+// for DecodeInto, which has no run code.
+func TestFastHufDecoderDecodeIntoReadsLongCodesAtEveryAlignment(t *testing.T) {
+	for _, m := range []int{15, 22, 26, 33, 47, 58} {
+		lengths := hufLadder(m)
+		codes := refCanonicalCodes(lengths)
+		long := m - 1
+
+		for pad := 0; pad < 72; pad++ {
+			var w refBits
+			var want []uint16
+			lit := func(s int) {
+				w.put(codes[s], lengths[s])
+				want = append(want, uint16(s))
+			}
+			for range pad {
+				lit(0)
+			}
+			for range 4 {
+				for _, s := range []int{long, long, m, m - 2, long, m / 2, long, 1, long, long} {
+					lit(s)
+				}
+			}
+
+			d, err := GetFastHufDecoderWithBounds(lengths, 0, m)
+			if err != nil {
+				t.Fatalf("max%d/pad%d: %v", m, pad, err)
+			}
+			got := make([]uint16, len(want))
+			err = d.DecodeInto(w.buf, got)
+			PutFastHufDecoder(d)
+			if err != nil {
+				t.Fatalf("max%d/pad%d: DecodeInto: %v", m, pad, err)
+			}
+			if i := firstDifference(got, want); i >= 0 {
+				t.Fatalf("max%d/pad%d: DecodeInto: value %d of %d is %d, want %d",
+					m, pad, i, len(want), got[i], want[i])
+			}
+		}
+	}
+}
+
+func firstDifference(got, want []uint16) int {
+	for i := range want {
+		if got[i] != want[i] {
+			return i
+		}
+	}
+	return -1
+}

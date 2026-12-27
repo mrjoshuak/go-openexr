@@ -919,6 +919,9 @@ func (d *FastHufDecoder) DecodeInto(data []byte, result []uint16) error {
 	tableMin := d.tableMin
 	longCodes := d.longCodes
 
+	// A lookup needs a whole code in front, and codes run to 58 bits.
+	refillBelow := max(33, d.maxLen)
+
 	// read64 reads up to 8 bytes as a big-endian uint64, left-justified
 	// Returns the value and number of bits read
 	read64 := func() (uint64, int) {
@@ -947,8 +950,10 @@ func (d *FastHufDecoder) DecodeInto(data []byte, result []uint16) error {
 
 	// Main decode loop
 	for resultIdx < numValues {
-		// Refill from bufferBack when we've consumed enough bits
-		if bitsInBuffer <= 32 && bitsInBack > 0 {
+		// Refill from bufferBack when we've consumed enough bits. A transfer that
+		// drains bufferBack can leave less than a whole code in front while more
+		// input is waiting, so it repeats.
+		for bitsInBuffer < refillBelow && bitsInBack > 0 {
 			// Transfer bits from bufferBack to buffer
 			toTransfer := 64 - bitsInBuffer
 			if toTransfer > bitsInBack {
@@ -1116,6 +1121,9 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 	tableMin := d.tableMin
 	longCodes := d.longCodes
 
+	// A lookup needs a whole code in front, and codes run to 58 bits.
+	refillBelow := max(33, d.maxLen)
+
 	// read64 reads up to 8 bytes as a big-endian uint64, left-justified
 	read64 := func() (uint64, int) {
 		remaining := dataLen - dataPos
@@ -1141,8 +1149,10 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 
 	// Main decode loop - stop when we've consumed nBits or filled result
 	for resultIdx < numValues && bitsRemaining > 0 {
-		// Refill from bufferBack when we've consumed enough bits
-		if bitsInBuffer <= 32 && bitsInBack > 0 {
+		// Refill from bufferBack when we've consumed enough bits. A transfer that
+		// drains bufferBack can leave less than a whole code in front while more
+		// input is waiting, so it repeats.
+		for bitsInBuffer < refillBelow && bitsInBack > 0 {
 			toTransfer := 64 - bitsInBuffer
 			if toTransfer > bitsInBack {
 				toTransfer = bitsInBack
@@ -1269,7 +1279,7 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 		}
 		if int(symbol) == rleSymbol {
 			// Refill if needed to read 8-bit RLE count
-			if bitsInBuffer < 8 && bitsInBack > 0 {
+			for bitsInBuffer < 8 && bitsInBack > 0 {
 				toTransfer := 64 - bitsInBuffer
 				if toTransfer > bitsInBack {
 					toTransfer = bitsInBack
