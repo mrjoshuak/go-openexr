@@ -51,6 +51,36 @@ ids `huffman-refill-once`, `huffman-run-count-refill-once` and
 
 With the fix all 33,554,432 samples of the reported file match the reference.
 
+An independent review of the decoder change found no defect in the two loops or
+the new error, and two things beside them:
+
+- [x] `exrcheck` told the PIZ decoder a chunk held width x height x channels
+      values. That is right only for HALF channels with no subsampling, and it
+      was never noticed because the decoder returned nil without filling its
+      buffer. With the short decode now an error, valid scanline files with
+      subsampled channels were reported INVALID. `exrcheck` now builds the
+      per-channel counts the readers build, and passes a chunk stored raw.
+      Reference-written PIZ files with FLOAT or UINT channels, or with raw
+      chunks, had been reported INVALID all along and are accepted now
+      (`cmd/exrcheck/piz_test.go`, the package's first tests; mutation id
+      `exrcheck-piz-full-grid-count`). Over 68 EXR files, the 51 in the
+      repository and 17 downloaded reference images, one verdict goes from OK
+      to INVALID: `scripts/testdata/tiled_subsampled_invalid.exr`, which the
+      reference refuses to open. Four go from INVALID to OK, all of them
+      reference-written PIZ files.
+- [x] A pooled decoder kept the first entry of its lookup table across `Reset`
+      when the last code book had used that entry and no other, so a later
+      stream cut inside a long code could decode to the earlier book's symbol
+      with no error. It needs a malformed code book first and it predates this
+      branch. `Reset` and `ResetWithBounds` now clear the entry (mutation id
+      `huffman-reset-keeps-entry-zero`).
+
+The conformance gate did not run on the first push. `ubuntu-latest` is now
+ubuntu-26.04, whose GCC 15 does not compile the libultrahdr that the pinned
+OpenImageIO builds for itself, so the amd64 job stopped in setup. The amd64 row
+is pinned to ubuntu-24.04, as the arm64 row already was. The last run on main
+was August 23, 2026, so main has the same failure waiting for its next push.
+
 Measured gaps, recorded rather than omitted:
 
 - No DWA file was found that reaches the defect, though DWAA and DWAB decode
@@ -58,7 +88,22 @@ Measured gaps, recorded rather than omitted:
   reported image decode identically before and after.
 - Two cases the reference rejects are still accepted here, and whether they
   should be is undecided: bits left over once the buffer is full, and a run
-  that would pass the end of the buffer, which is clamped.
+  that would pass the end of the buffer, which is clamped. The review adds four
+  of the same kind: a run count of 0 is a no-op, a zero-run in the packed code
+  table that passes the last symbol is clamped, the code table is not checked
+  for colliding codes, and the PIZ path does not check the bit count against
+  the bytes present. In the other direction the decoder is now stricter than
+  the reference in one place: a bit count that understates the stream by less
+  than a byte decodes in C and is an error here. Before this branch it returned
+  nil with the tail unwritten, so nothing that decoded correctly stops.
+- `exrcheck` still reports valid files INVALID, before this branch and after
+  it, in two families that are not touched here: reference-written tiled files
+  with mipmap or ripmap levels, ZIP as well as PIZ, and six of the conformance
+  corpus's noise files in RLE, ZIP and ZIPS.
+- `exr/testdata/comp_piz.exr`, in the repository since 1.0.0, is not a valid
+  file: its chunks are 16 rows where PIZ has 32, and `oiiotool` refuses it.
+  The reader returns `ErrHuffmanCorrupted` for it before and after, and the two
+  tests that read it log that as a warning.
 - `DecodeInto` still returns nil for an empty input and a non-empty buffer. No
   codec calls it.
 - The fixture's noise comes from `oiiotool`, and another version may draw it
