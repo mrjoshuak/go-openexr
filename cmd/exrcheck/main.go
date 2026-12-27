@@ -805,6 +805,7 @@ func validateChunkDecompression(data []byte, header *exr.Header, comp exr.Compre
 	channels := header.Channels()
 
 	var tileWidth, tileHeight int
+	var chunkY int // the chunk's first row, for a scanline chunk
 
 	if isTiled {
 		td := header.TileDescription()
@@ -847,7 +848,7 @@ func validateChunkDecompression(data []byte, header *exr.Header, comp exr.Compre
 
 		minY := int(dw.Min.Y)
 		maxY := int(dw.Max.Y)
-		chunkY := minY + chunkIdx*linesPerChunk
+		chunkY = minY + chunkIdx*linesPerChunk
 
 		tileHeight = linesPerChunk
 		if chunkY+tileHeight-1 > maxY {
@@ -891,7 +892,35 @@ func validateChunkDecompression(data []byte, header *exr.Header, comp exr.Compre
 		return nil
 
 	case exr.CompressionPIZ:
-		_, err := compression.PIZDecompress(data, tileWidth, tileHeight, channels.Len())
+		// PIZ codes each channel on its own grid: a subsampled channel holds
+		// fewer values than the chunk has pixels, and a FLOAT or UINT one holds
+		// two 16-bit values a pixel. The decoder returns an error unless the
+		// count it is given is the count the chunk holds, so the count is made
+		// the way the readers make it. Tiled parts cannot be subsampled.
+		sorted := channels.SortedByName()
+		if len(sorted) == 0 {
+			return errors.New("PIZ chunk in a part with no channels")
+		}
+		pizChannels := make([]compression.PIZChannel, len(sorted))
+		rawSize := 0
+		for i, ch := range sorted {
+			size := 1
+			if ch.Type == exr.PixelTypeFloat || ch.Type == exr.PixelTypeUint {
+				size = 2
+			}
+			nx, ny := tileWidth, tileHeight
+			if !isTiled {
+				nx = (tileWidth + int(ch.XSampling) - 1) / int(ch.XSampling)
+				ny = sampledRows(chunkY, chunkY+tileHeight-1, int(ch.YSampling))
+			}
+			pizChannels[i] = compression.PIZChannel{Size: size, NX: nx, NY: ny}
+			rawSize += nx * ny * size * 2
+		}
+		// A chunk that did not shrink is stored as it is.
+		if len(data) == rawSize {
+			return nil
+		}
+		_, err := compression.PIZDecompressBytesChannels(data, pizChannels)
 		return err
 
 	case exr.CompressionPXR24:
@@ -923,6 +952,21 @@ func validateChunkDecompression(data []byte, header *exr.Header, comp exr.Compre
 	default:
 		return fmt.Errorf("unknown compression type: %d", comp)
 	}
+}
+
+// sampledRows counts the rows from y1 to y2 that a channel with the given
+// ySampling stores: those whose coordinate is a multiple of it.
+func sampledRows(y1, y2, ySampling int) int {
+	if ySampling <= 1 {
+		return y2 - y1 + 1
+	}
+	n := 0
+	for y := y1; y <= y2; y++ {
+		if y%ySampling == 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // validateStrictCompliance performs additional checks in strict mode.

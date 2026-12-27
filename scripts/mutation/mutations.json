@@ -2481,6 +2481,34 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "exrcheck-piz-full-grid-count",
+      "codec": "PIZ",
+      "description": "exrcheck tells the PIZ decoder a chunk holds width x height x channels values",
+      "spec": "A PIZ chunk holds each channel's own grid (OpenEXR internal_piz.c: per channel, its width and line count after x and y sampling, times one 16-bit value for HALF and two for FLOAT and UINT), or the chunk's bytes as they are when coding did not shrink them. width x height x channels is that count only for unsubsampled HALF. exrcheck asked for it regardless and was right by accident where it was too high, because the Huffman decoder returned nil without filling its buffer; once the decoder returns an error for that, valid subsampled files are reported INVALID. Files the reference wrote with FLOAT or UINT channels, or with chunks stored raw, were reported INVALID all along.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\t\tif len(data) == rawSize {\n\t\t\treturn nil\n\t\t}\n\t\t_, err := compression.PIZDecompressBytesChannels(data, pizChannels)\n\t\treturn err",
+          "new": "\t\t_, err := compression.PIZDecompress(data, tileWidth, tileHeight, channels.Len())\n\t\treturn err"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsReferencePIZ"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsSubsampledPIZ"
+        }
+      ],
+      "expect": {
+        "added": "killed"
+      }
     }
   ]
 }
