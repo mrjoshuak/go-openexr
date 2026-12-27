@@ -113,8 +113,14 @@ jobs:
           # host can cross-compile and cross-vet the other architecture but
           # cannot execute it, so the only way to run both suites is to run the
           # gate on both.
+          # ubuntu-24.04 and not ubuntu-latest. The OpenImageIO pinned below
+          # builds libultrahdr 1.4.0 for itself, and that does not compile
+          # under the GCC 15 of ubuntu-26.04 (uint8_t with no <cstdint>), so
+          # the job failed three minutes in and the gate never ran. The image
+          # is part of the oracle, the same as the versions built on it, and
+          # the arm64 row was already pinned.
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
