@@ -2345,7 +2345,7 @@
       "id": "huffman-refill-once",
       "codec": "PIZ/huffman",
       "description": "The decoder moves bits from its back buffer to its front buffer once per symbol, whatever that leaves in front",
-      "spec": "OpenEXR internal_huf.c fasthuf_decode: FastHufDecoder_refill transfers in a loop (`do { ... } while (numBits < 64)`), reloading the back buffer as it empties, so the front buffer is full while input remains and a code of any length up to the format's 58 bits is whole before it is looked up. A single transfer that empties the back buffer can leave fewer bits in front than the next code has, with the rest of the input still unread. The lookup then finds nothing and the decoder stops. It takes codes longer than about 22 bits, which a chunk of a few thousand samples never has: every PIZ fixture and every round trip in the repository passed, and 28 of the 64 chunks of a 4096x2048 HDRI decoded wrong with no error (issue 8).",
+      "spec": "OpenEXR internal_huf.c fasthuf_decode: FastHufDecoder_refill transfers in a loop (`do { ... } while (numBits < 64)`), reloading the back buffer as it empties, so the front buffer is full while input remains and a code of any length up to the format's 58 bits is whole before it is looked up. A single transfer that empties the back buffer can leave fewer bits in front than the next code has, with the rest of the input still unread. The lookup then finds nothing and the decoder stops. It takes a code of at least 18 bits, which the fixtures of a few thousand samples do not have: every PIZ fixture and every round trip in the repository passed, and 28 of the 64 chunks of a 4096x2048 HDRI decoded wrong with no error (issue 8).",
       "symmetric": false,
       "edits": [
         {
@@ -2382,11 +2382,19 @@
         },
         {
           "pkg": "./compression/",
+          "run": "TestFastHufDecoderShortestCodesThatComeUpShort"
+        },
+        {
+          "pkg": "./compression/",
           "run": "TestFastHufDecoderReadsLongCodesAtEveryAlignment"
         },
         {
           "pkg": "./compression/",
           "run": "TestFastHufDecoderDecodeIntoReadsLongCodesAtEveryAlignment"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformancePizDecodesLongCodes"
         }
       ],
       "expect": {

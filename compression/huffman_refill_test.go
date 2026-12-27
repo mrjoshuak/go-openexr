@@ -18,9 +18,9 @@ import (
 // next code needed while the rest of the input was still unread; the lookup
 // then failed, the loop took the branch meant for end-of-stream padding, and
 // DecodeIntoWithBits returned nil with the rest of the caller's buffer
-// untouched. It takes codes longer than about 22 bits to get there, which the
-// small images in the test corpus never produce and a 4096-pixel-wide chunk of
-// real footage does.
+// untouched. It takes a code of at least 18 bits to get there
+// (TestFastHufDecoderShortestCodesThatComeUpShort), which the small images in
+// the test corpus do not have and a 4096-pixel-wide chunk of real footage does.
 
 // refCanonicalCodes assigns canonical codes as ImfHuf.cpp's
 // hufCanonicalCodeTable does:
@@ -122,6 +122,51 @@ func TestFastHufDecoderRefillsUntilACodeFits(t *testing.T) {
 			t.Fatalf("got %v, err %v, want %v", got, err, want)
 		}
 	})
+}
+
+// TestFastHufDecoderShortestCodesThatComeUpShort is the shortest code book the
+// single transfer could fail on.
+//
+// Model that refill as 64 bits in front and 64 behind, with one transfer
+// whenever 32 or fewer are in front. Searching every sequence of code lengths,
+// it reaches a state with fewer bits in front than the next code has only when
+// some code is 18 bits or longer. These are the lengths, in order, of the
+// shortest stream that gets there with an 18-bit maximum, and the unfixed
+// decoder stopped at the last of them. With 17 bits there is no such stream.
+func TestFastHufDecoderShortestCodesThatComeUpShort(t *testing.T) {
+	seq := []int{
+		18, 13, 18, 18, 13, 18, 18, 18, 13, 18, 18, 18, 13, 18,
+		18, 18, 13, 18, 18, 18, 13, 18, 17, 18, 13, 18, 18,
+	}
+	lengths := hufLadder(18)
+	codes := refCanonicalCodes(lengths)
+
+	var w refBits
+	var want []uint16
+	lit := func(s int) {
+		w.put(codes[s], lengths[s])
+		want = append(want, uint16(s))
+	}
+	for _, l := range seq {
+		lit(l - 1) // on the ladder, symbol l-1 has an l-bit code
+	}
+	// The stream goes on, so running out of input is not what stops a decoder.
+	for range 20 {
+		lit(0)
+	}
+
+	d, err := GetFastHufDecoderWithBounds(lengths, 0, 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer PutFastHufDecoder(d)
+	got := make([]uint16, len(want))
+	if err := d.DecodeIntoWithBits(w.buf, got, w.n, 65536); err != nil {
+		t.Fatalf("DecodeIntoWithBits: %v", err)
+	}
+	if i := firstDifference(got, want); i >= 0 {
+		t.Fatalf("value %d of %d is %d, want %d", i, len(want), got[i], want[i])
+	}
 }
 
 // TestFastHufDecoderReadsLongCodesAtEveryAlignment puts long codes, and the

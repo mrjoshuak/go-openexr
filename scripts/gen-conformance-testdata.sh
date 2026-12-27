@@ -244,5 +244,69 @@ emit_lossy grad_float_dwab "$GRADIENT" float 35x40 dwab R,G,B,A
 emit_lossy gradz_half_dwaa "$GRADIENT" half 35x40 dwaa R,G,B,Z
 emit_lossy noise_half_dwaa "$NOISE" half 35x40 dwaa R,G,B,A
 
+# A chunk whose Huffman codes are long.
+#
+# Every fixture above is small, and a small chunk has short codes: a block's
+# longest code grows with the logarithm of its sample count, and with how
+# unevenly its values are spread. A decoder keeps a word or two of input in
+# hand and refills as it goes, and a code longer than what one refill leaves in
+# hand is the case that tells a correct refill from a nearly correct one. This
+# library's refilled once, could come up short of the next code with input
+# still unread, and then returned the chunk as decoded with most of it never
+# written (issue 8). No fixture here had a code long enough to get there.
+#
+# Three noise channels a decade apart and a constant one give the wavelet
+# coefficients that spread, and 3072x32 is a single PIZ chunk of 393,216
+# samples. Smaller images made the same way did not reach the defect.
+#
+# A --dumpdata transcript of that would be megabytes, so the golden is the
+# reference's own SHA-1 of the samples it decodes (oiiotool --hash): the
+# file's native halfs, pixel by pixel, in the order of the "channel list:"
+# line. The control is run first: the reference must hash the PIZ file and an
+# uncompressed rewrite of it identically, or it is the oracle that is broken.
+#
+# Nothing in this script can tell whether a regenerated file still has codes
+# long enough to matter; a different oiiotool may draw different noise.
+# `scripts/mutation/run.py --id huffman-refill-once` holds that: it puts the
+# defect back and requires the test on this fixture to fail.
+emit_long_codes() {
+	local name=$1 dims=3072x32
+	local scratch a b none_size this_size
+	scratch=$(mktemp -d)
+
+	oiiotool \
+		--pattern "noise:type=gaussian:mean=0.5:stddev=0.001:seed=4" "$dims" 1 \
+		--pattern "noise:type=gaussian:mean=0.5:stddev=0.01:seed=14" "$dims" 1 --chappend \
+		--pattern "noise:type=gaussian:mean=0.5:stddev=0.1:seed=24" "$dims" 1 --chappend \
+		--pattern "constant:color=1" "$dims" 1 --chappend \
+		--chnames R,G,B,A -d half --compression piz -o "$OUT/$name.exr"
+	oiiotool "$OUT/$name.exr" --compression none -o "$scratch/none.exr"
+
+	a=$(oiiotool --hash "$OUT/$name.exr" | grep "SHA-1:")
+	b=$(oiiotool --hash "$scratch/none.exr" | grep "SHA-1:")
+	if [ -z "$a" ] || [ "$a" != "$b" ]; then
+		echo "FATAL: the reference hashes $name.exr and its uncompressed rewrite" \
+			"differently ('$a' and '$b'); the oracle is not usable." >&2
+		exit 1
+	fi
+
+	none_size=$(wc -c <"$scratch/none.exr")
+	this_size=$(wc -c <"$OUT/$name.exr")
+	if [ "$this_size" -ge "$none_size" ]; then
+		echo "FATAL: $name.exr ($this_size b) did not shrink below uncompressed" \
+			"($none_size b); the chunk was stored raw and PIZ would never run." >&2
+		exit 1
+	fi
+
+	{
+		oiiotool --info -v "$OUT/$name.exr" | grep "channel list:"
+		echo "$a"
+	} >"$OUT/$name.sha1"
+	echo "  $name ($dims half piz, hashed by the reference)"
+}
+
+echo "generating the long-code fixture (PIZ codes past one refill)"
+emit_long_codes longcodes_half_piz
+
 echo "done: $OUT"
 du -sh "$OUT"
