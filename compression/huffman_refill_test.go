@@ -341,6 +341,55 @@ func TestFastHufDecoderShortDecodeIsAnError(t *testing.T) {
 	}
 }
 
+// TestFastHufDecoderResetForgetsALoneFirstEntry holds a reused decoder to what
+// a new one does.
+//
+// Reset cleared the lookup table up to the highest entry the last code book
+// had used, and skipped the loop when that entry was 0. A code book whose one
+// short code is 14 zero bits uses entry 0 and nothing else, so its entry
+// outlived every later Reset of that decoder, and decoders are pooled.
+//
+// The stream here is "01", symbol 1 of the ladder, and then 14 zero bits,
+// which are the start of that ladder's 20-bit code and not a code. A decoder
+// that still held the old entry read them as the earlier book's symbol 7 and
+// returned nil.
+func TestFastHufDecoderResetForgetsALoneFirstEntry(t *testing.T) {
+	lone := make([]int, 8)
+	lone[7] = 14 // one code, 14 bits, canonical value 0
+	ladder := hufLadder(20)
+	stream := []byte{0x40, 0x00}
+
+	resets := map[string]func(d *FastHufDecoder, lengths []int) error{
+		"Reset": func(d *FastHufDecoder, lengths []int) error {
+			return d.Reset(lengths)
+		},
+		"ResetWithBounds": func(d *FastHufDecoder, lengths []int) error {
+			return d.ResetWithBounds(lengths, 0, len(lengths)-1)
+		},
+	}
+	for name, reset := range resets {
+		for _, reused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reused=%v", name, reused), func(t *testing.T) {
+				// Not from the pool, so the decoder's history is only what is done here.
+				d := fastHufDecoderPool.New().(*FastHufDecoder)
+				if reused {
+					if err := reset(d, lone); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := reset(d, ladder); err != nil {
+					t.Fatal(err)
+				}
+				got := make([]uint16, 2)
+				err := d.DecodeIntoWithBits(stream, got, 16, 20)
+				if !errors.Is(err, ErrHuffmanCorrupted) {
+					t.Fatalf("got %v, err %v, want ErrHuffmanCorrupted", got, err)
+				}
+			})
+		}
+	}
+}
+
 func firstDifference(got, want []uint16) int {
 	for i := range want {
 		if got[i] != want[i] {

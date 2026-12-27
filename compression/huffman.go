@@ -385,11 +385,10 @@ func PutFastHufDecoder(d *FastHufDecoder) {
 // Reset reinitializes the decoder with new code lengths, reusing allocated memory.
 // Returns an error if the code lengths would produce invalid table indices.
 func (d *FastHufDecoder) Reset(codeLengths []int) error {
-	// Clear only the used portion of the table (much faster than clearing all 16K entries)
-	if d.maxTableIdx > 0 {
-		for i := 0; i <= d.maxTableIdx; i++ {
-			d.tableCodeLen[i] = 0
-		}
+	// Clear only the used portion of the table (much faster than clearing all 16K entries).
+	// Entry 0 goes even when it is the only one used, which leaves maxTableIdx at 0.
+	for i := 0; i <= d.maxTableIdx; i++ {
+		d.tableCodeLen[i] = 0
 	}
 	d.longCodes = d.longCodes[:0]
 	d.tableMin = ^uint64(0)
@@ -480,11 +479,9 @@ func (d *FastHufDecoder) Reset(codeLengths []int) error {
 // This is much faster than Reset when most code lengths are zero (typical for PIZ).
 // Returns an error if the code lengths would produce invalid table indices.
 func (d *FastHufDecoder) ResetWithBounds(codeLengths []int, minIdx, maxIdx int) error {
-	// Clear only the used portion of the table
-	if d.maxTableIdx > 0 {
-		for i := 0; i <= d.maxTableIdx; i++ {
-			d.tableCodeLen[i] = 0
-		}
+	// Clear only the used portion of the table, entry 0 included (see Reset).
+	for i := 0; i <= d.maxTableIdx; i++ {
+		d.tableCodeLen[i] = 0
 	}
 	d.longCodes = d.longCodes[:0]
 	d.tableMin = ^uint64(0)

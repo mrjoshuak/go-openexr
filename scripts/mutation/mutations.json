@@ -2509,6 +2509,41 @@
       "expect": {
         "added": "killed"
       }
+    },
+    {
+      "id": "huffman-reset-keeps-entry-zero",
+      "codec": "PIZ/huffman",
+      "description": "A reused decoder keeps the first lookup entry of its last code book when that was the only entry",
+      "spec": "OpenEXR internal_huf.c fasthuf_initialize builds every table of a FastHufDecoder from the block's own code lengths, so nothing of an earlier block can be read. Here decoders are pooled, and Reset clears the lookup table up to the highest entry the last book used, skipping the loop when that entry is 0. A book whose one short code is 14 zero bits uses only entry 0, which then survives every later Reset; a stream cut inside a longer code that leaves 14 zero bits in front is read as that earlier symbol, with no error.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 2,
+          "old": "\tfor i := 0; i <= d.maxTableIdx; i++ {\n\t\td.tableCodeLen[i] = 0\n\t}\n",
+          "new": "\tif d.maxTableIdx > 0 {\n\t\tfor i := 0; i <= d.maxTableIdx; i++ {\n\t\t\td.tableCodeLen[i] = 0\n\t\t}\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderResetClearsTable"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderResetWithBoundsEdgeCases"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderResetForgetsALoneFirstEntry"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }
