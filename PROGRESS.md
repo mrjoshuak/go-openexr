@@ -1,5 +1,73 @@
 # go-openexr Progress Tracker
 
+## PIZ and DWA: long Huffman codes decoded short, with no error
+
+### Date: December 27, 2026
+
+Branch: `gh-8`, created from 82ba14a for the report in issue 8. Open, not
+merged: it is waiting for review.
+
+An outside report: a 4096x2048 PIZ HDRI (ambientCG DayEnvironmentHDRI009, 4K)
+decoded with horizontal bands, and the same pixels stored as ZIP decoded
+correctly. Reproduced before anything was changed. Against an uncompressed copy
+of the file written by `oiiotool` (OpenEXR 3.5.5), 28 of its 64 chunks differed,
+11,009,892 of 33,554,432 samples, and no call returned an error. `go test ./...`
+was green.
+
+The cause, which the report had right:
+
+- [x] `FastHufDecoder` moved bits from its back buffer to its front buffer once
+      per symbol. A transfer that emptied the back buffer could leave fewer bits
+      in front than the next code needed, with the rest of the input unread. The
+      lookup found nothing and the loop took the branch meant for end-of-stream
+      padding. The reference's `FastHufDecoder_refill` transfers in a loop until
+      the front buffer is full; both transfers here, before a lookup and before
+      a run count, now repeat. `DecodeInto` had the same single transfer.
+- [x] `DecodeIntoWithBits` returned nil however little it had written. PIZ and
+      DWA hand it a pooled buffer and transform all of it, so the unwritten part
+      was another chunk's samples. It now returns `ErrHuffmanCorrupted` unless
+      the buffer is full, which is rule 4 of docs/CONFORMANCE.md and what the
+      reference's `hufDecode` does. This is the half that made the defect
+      silent.
+
+Why nothing saw it: a single transfer comes up short only when some code is 18
+bits or longer. A model of the refill searched over every sequence of code
+lengths finds no failing stream at 17 bits, and the unfixed decoder stops at
+exactly the symbol the model names at 18. Every PIZ fixture is a few thousand
+samples and its codes are shorter than that.
+
+Held by, each shown to fail with the defect put back (`scripts/mutation/run.py`,
+ids `huffman-refill-once`, `huffman-run-count-refill-once` and
+`huffman-short-decode-accepted`; the tests that existed survive all three):
+
+- the report's own vector, five 26-bit codes in 17 bytes;
+- the shortest stream that fails, 27 codes with an 18-bit maximum;
+- long codes and run counts at every bit offset, for code books up to the
+  format's 58-bit limit, written from a transcription of
+  `hufCanonicalCodeTable` and not by this package's encoder;
+- `exr/testdata/conformance/longcodes_half_piz.exr`, a 3072x32 chunk written
+  by `oiiotool`, checked against the reference's own SHA-1 of the samples it
+  decodes. Without the fix, 294,912 of its 393,216 samples were wrong.
+
+With the fix all 33,554,432 samples of the reported file match the reference.
+
+Measured gaps, recorded rather than omitted:
+
+- No DWA file was found that reaches the defect, though DWAA and DWAB decode
+  their AC coefficients through the same function. DWAA and DWAB copies of the
+  reported image decode identically before and after.
+- Two cases the reference rejects are still accepted here, and whether they
+  should be is undecided: bits left over once the buffer is full, and a run
+  that would pass the end of the buffer, which is clamped.
+- `DecodeInto` still returns nil for an empty input and a non-empty buffer. No
+  codec calls it.
+- The fixture's noise comes from `oiiotool`, and another version may draw it
+  differently. Nothing in the generator can tell whether a regenerated file
+  still has long codes; the mutation entry is what would.
+- CHANGELOG.md is not touched on this branch. The `exrdisplay` branch holds an
+  unreleased section at the same place, and the entry is better written when
+  the release it belongs to is known.
+
 ## Tiled, mipmapped and ripmapped writing: gated by the reference
 
 ### Date: August 19, 2026
