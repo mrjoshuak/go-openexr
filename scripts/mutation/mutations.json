@@ -2428,6 +2428,51 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-short-decode-accepted",
+      "codec": "PIZ/huffman",
+      "description": "A Huffman block that ends before the output is full decodes without an error",
+      "spec": "OpenEXR internal_huf.c hufDecode ends `if (out != oe) return EXR_ERR_OUT_OF_MEMORY;`, and fasthuf_decode runs until dstIdx reaches numDstElems or returns EXR_ERR_CORRUPT_CHUNK. docs/CONFORMANCE.md rule 4: an unrecoverable file is an error, never zeroes and never partial data presented as complete. PIZ and DWA hand the decoder a pooled buffer and transform all of it, so a short decode that returns nil presents another chunk's samples as this one's. This is what turned a decoder defect into silently wrong pixels (issue 8).",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\tif resultIdx != numValues {\n\t\treturn ErrHuffmanCorrupted\n\t}\n\treturn nil\n}",
+          "new": "\treturn nil\n}"
+        },
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\tif numValues == 0 {\n\t\treturn nil\n\t}\n\tif len(data) == 0 {\n\t\treturn ErrHuffmanCorrupted\n\t}",
+          "new": "\tif len(data) == 0 || numValues == 0 {\n\t\treturn nil\n\t}"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderDecodeIntoWithBitsEmpty"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZDecompressErrors"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderShortDecodeIsAnError"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

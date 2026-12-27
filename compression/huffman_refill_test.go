@@ -1,6 +1,7 @@
 package compression
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -227,6 +228,71 @@ func TestFastHufDecoderDecodeIntoReadsLongCodesAtEveryAlignment(t *testing.T) {
 					m, pad, i, len(want), got[i], want[i])
 			}
 		}
+	}
+}
+
+// TestFastHufDecoderShortDecodeIsAnError requires an error whenever the stream
+// gives out before the caller's buffer is full.
+//
+// The reference ends hufDecode with `if (out != oe) return
+// EXR_ERR_OUT_OF_MEMORY;` (internal_huf.c). The callers here hand in a pooled
+// buffer and run the inverse wavelet over all of it, so a short decode that
+// returns nil passes another chunk's samples off as this one's, which is what
+// docs/CONFORMANCE.md rule 4 rules out.
+//
+// Code book for lengths {1, 2, 3, 3}: symbol 0 = "1", 1 = "01", 2 = "000",
+// 3 = "001" (see TestCanonicalCodesMatchImfHuf).
+func TestFastHufDecoderShortDecodeIsAnError(t *testing.T) {
+	lengths := []int{1, 2, 3, 3}
+	const stale = 0xBEEF
+
+	tests := []struct {
+		name   string
+		stream []byte
+		nBits  int
+		rle    int
+		want   int // values the caller expects
+	}{
+		// 1 01 000 001: symbols 0, 1, 2, 3 in nine bits.
+		{"the stream ends first", []byte{0xa0, 0x80}, 9, 65536, 6},
+		// The same bytes, but the block says only the first three bits are code.
+		{"the bit count ends first", []byte{0xa0, 0x80}, 3, 65536, 4},
+		// 1 001 0000: symbol 0, the run code, and half of its count.
+		{"a run count is cut off", []byte{0x90}, 8, 3, 4},
+		{"there is no stream", nil, 0, 65536, 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := GetFastHufDecoderWithBounds(lengths, 0, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer PutFastHufDecoder(d)
+
+			got := make([]uint16, tt.want)
+			for i := range got {
+				got[i] = stale
+			}
+			err = d.DecodeIntoWithBits(tt.stream, got, tt.nBits, tt.rle)
+			if !errors.Is(err, ErrHuffmanCorrupted) {
+				t.Fatalf("err is %v with the buffer left as %#x, want ErrHuffmanCorrupted", err, got)
+			}
+		})
+	}
+
+	// The control: the same nine bits fill a buffer of four exactly, and an
+	// empty buffer asks for nothing.
+	d, err := GetFastHufDecoderWithBounds(lengths, 0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer PutFastHufDecoder(d)
+	got := make([]uint16, 4)
+	if err := d.DecodeIntoWithBits([]byte{0xa0, 0x80}, got, 9, 65536); err != nil || !slices.Equal(got, []uint16{0, 1, 2, 3}) {
+		t.Fatalf("control: got %v, err %v, want [0 1 2 3]", got, err)
+	}
+	if err := d.DecodeIntoWithBits(nil, nil, 0, 65536); err != nil {
+		t.Fatalf("control: an empty buffer returned %v", err)
 	}
 }
 

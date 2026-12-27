@@ -1077,10 +1077,16 @@ const debugHuf = false
 // DecodeIntoWithBits decodes Huffman-encoded data into a pre-allocated buffer.
 // Uses nBits to determine exact bit count and handles RLE with rleSymbol.
 // This matches the OpenEXR hufDecode function.
+//
+// It fills result or returns an error: a stream that ends first is
+// ErrHuffmanCorrupted.
 func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits int, rleSymbol int) error {
 	numValues := len(result)
-	if len(data) == 0 || numValues == 0 {
+	if numValues == 0 {
 		return nil
+	}
+	if len(data) == 0 {
+		return ErrHuffmanCorrupted
 	}
 
 	if d.maxLen == 0 {
@@ -1332,6 +1338,11 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 		println("  Decode finished: resultIdx=", resultIdx, "numValues=", numValues, "bitsRemaining=", bitsRemaining)
 	}
 
+	// The caller hands in a pooled buffer, so what was not written is another
+	// chunk's data.
+	if resultIdx != numValues {
+		return ErrHuffmanCorrupted
+	}
 	return nil
 }
 
