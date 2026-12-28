@@ -1,9 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -38,89 +35,55 @@ func TestValidateFileAcceptsReferencePIZ(t *testing.T) {
 	}
 }
 
-// TestValidateFileAcceptsSubsampledPIZ is the case the reference corpus has no
-// file for: PIZ with subsampled channels. The files are written here, and the
-// control is that the library's own reader returns every sample it was given
-// before exrcheck is asked for its verdict.
+// TestValidateFileAcceptsSubsampledPIZ is PIZ with subsampled channels, where
+// a channel has fewer columns than the image, fewer rows, or both, and the
+// count has to be taken channel by channel.
 //
-// 64x40 is two chunks, the second a partial one of eight rows.
+// The files are the reference's, so they are valid by definition. This test
+// used to write its own with this library and take the library's reading of
+// them as its control, and for a ySampling above 1 both were wrong in the same
+// way: the PIZ writer and reader each left a chunk's rows in the wrong order,
+// the reading agreed with what was written, and the file was one no other
+// reader would have read correctly. exrcheck counts values and never looks at
+// their order, so its verdict was not affected, but a file of that kind is no
+// evidence of what a valid one looks like.
+//
+// Each file is 60x42, two chunks with a last one of ten rows, and
+// scripts/gen-conformance-testdata.sh refuses one with a chunk stored raw.
+// With ySampling 3 the second chunk starts between two of the channel's rows,
+// so its count is not the first chunk's scaled down. The multi-part file has
+// that in its second part, beside UINT channels.
 func TestValidateFileAcceptsSubsampledPIZ(t *testing.T) {
-	const w, h = 64, 40
-	for _, s := range []struct{ xs, ys int32 }{{2, 1}, {2, 2}} {
-		t.Run(fmt.Sprintf("%dx%d", s.xs, s.ys), func(t *testing.T) {
-			sampling := map[string][2]int{
-				"Y":  {1, 1},
-				"BY": {int(s.xs), int(s.ys)},
-				"RY": {int(s.xs), int(s.ys)},
-			}
-			val := func(ch string, x, y int) float32 {
-				return float32(len(ch))*500 + float32(x/4)*10 + float32(y/4)
-			}
+	for _, tc := range []struct {
+		name string
+		// The coarsest sampling any channel of the file has.
+		xs, ys int32
+	}{
+		{"subsamp_2x1_piz", 2, 1},
+		{"subsamp_1x2_piz", 1, 2},
+		{"subsamp_2x2_piz", 2, 2},
+		{"subsamp_2x3_piz", 2, 3},
+		{"subsamp_mixed_2x2_piz", 2, 2},
+		{"subsamp_multipart_piz", 2, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := conformancePath(tc.name)
 
-			hdr := exr.NewScanlineHeader(w, h)
-			hdr.SetCompression(exr.CompressionPIZ)
-			cl := exr.NewChannelList()
-			cl.Add(exr.Channel{Name: "Y", Type: exr.PixelTypeHalf, XSampling: 1, YSampling: 1})
-			cl.Add(exr.Channel{Name: "BY", Type: exr.PixelTypeHalf, XSampling: s.xs, YSampling: s.ys})
-			cl.Add(exr.Channel{Name: "RY", Type: exr.PixelTypeHalf, XSampling: s.xs, YSampling: s.ys})
-			hdr.SetChannels(cl)
-
-			path := filepath.Join(t.TempDir(), "subsampled_piz.exr")
-			out, err := os.Create(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wr, err := exr.NewScanlineWriter(out, hdr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fb, _ := exr.AllocateChannels(hdr.Channels(), hdr.DataWindow())
-			for ch, ss := range sampling {
-				sl := fb.Get(ch)
-				for y := 0; y < h; y += ss[1] {
-					for x := 0; x < w; x += ss[0] {
-						sl.SetFloat32(x, y, val(ch, x, y))
-					}
+			// The fixture has to be what its name says, or this proves
+			// nothing about subsampling.
+			_, f := openFixture(t, path)
+			var xs, ys int32
+			for part := 0; part < f.NumParts(); part++ {
+				h := f.Header(part)
+				if c := h.Compression(); c != exr.CompressionPIZ {
+					t.Fatalf("%s part %d is %v, not PIZ", path, part, c)
+				}
+				for _, ch := range h.Channels().Channels() {
+					xs, ys = max(xs, ch.XSampling), max(ys, ch.YSampling)
 				}
 			}
-			wr.SetFrameBuffer(fb)
-			if err := wr.WritePixels(0, h-1); err != nil {
-				t.Fatal(err)
-			}
-			if err := wr.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if err := out.Close(); err != nil {
-				t.Fatal(err)
-			}
-
-			// The control: the reader gets every sample back.
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			in, err := exr.Open(bytes.NewReader(raw), int64(len(raw)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			rd, err := exr.NewScanlineReader(in)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rfb, _ := exr.AllocateChannels(in.Header(0).Channels(), in.Header(0).DataWindow())
-			rd.SetFrameBuffer(rfb)
-			if err := rd.ReadPixels(0, h-1); err != nil {
-				t.Fatalf("control: ReadPixels: %v", err)
-			}
-			for ch, ss := range sampling {
-				sl := rfb.Get(ch)
-				for y := 0; y < h; y += ss[1] {
-					for x := 0; x < w; x += ss[0] {
-						if got, want := sl.GetFloat32(x, y), val(ch, x, y); got != want {
-							t.Fatalf("control: %s(%d,%d) reads back as %v, want %v", ch, x, y, got, want)
-						}
-					}
-				}
+			if xs != tc.xs || ys != tc.ys {
+				t.Fatalf("%s is sampled %dx%d at its coarsest, and this case is meant to be %dx%d", path, xs, ys, tc.xs, tc.ys)
 			}
 
 			requireValid(t, path)
