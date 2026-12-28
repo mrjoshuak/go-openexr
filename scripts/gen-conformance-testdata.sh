@@ -17,7 +17,9 @@
 #
 # Requires: oiiotool (brew install openimageio), and exrmaketiled and exrmetrics
 # (brew install openexr), version 3.4 or later, for the tiled files with levels
-# and the HTJ2K files. 3.4 is the first release with HTJ2K.
+# and the HTJ2K files. 3.4 is the first release with HTJ2K. The subsampled files
+# also need exrmultipart (OpenEXR), python3, and a C++ compiler with pkg-config
+# and OpenEXR's development files, to build scripts/exrpartdump.
 # Run from the repository root.
 
 set -euo pipefail
@@ -41,6 +43,13 @@ case "$(exrmetrics --help 2>&1)" in
 	exit 1
 	;;
 esac
+if ! command -v exrmultipart >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 ||
+	! command -v c++ >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 ||
+	! pkg-config --exists OpenEXR; then
+	echo "exrmultipart, python3, c++ or OpenEXR's development files not found;" \
+		"the subsampled fixtures need them" >&2
+	exit 1
+fi
 
 # A smooth 4-corner gradient. Every pixel differs from its neighbours, so a
 # stride or offset error cannot hide the way it can in constant-colour data,
@@ -402,6 +411,118 @@ emit_htj2k() {
 echo "generating HTJ2K fixtures"
 emit_htj2k htj2k256
 emit_htj2k htj2k32
+
+# PIZ with channels that hold fewer rows than the image has.
+#
+# A luminance/chroma image keeps its chroma channels at half resolution: a
+# channel with ySampling 2 has a row only where y is a multiple of 2, and a
+# scanline in the file holds that channel only on those rows. PIZ compresses a
+# chunk a channel at a time, so on the way in and out the rows have to be
+# regrouped, and this library regrouped them as if every channel had a row on
+# every scanline. It read the reference's files wrongly and wrote files the
+# reference read wrongly, with no error either way, and agreed with itself.
+# Nothing here could have noticed: oiiotool will not open a file with
+# subsampled channels, so the corpus had none.
+#
+# For the same reason oiiotool cannot make one, and no OpenEXR tool creates an
+# image from nothing. scripts/subsampsrc.py writes the uncompressed source byte
+# by byte from the file layout, with a pattern that says which channel, column
+# and row every sample belongs to. The reference reads that file, which is the
+# check that it is well formed, and exrmetrics rewrites it as PIZ. That rewrite
+# is the fixture, so it is the reference's own PIZ like everything else here.
+#
+# Each argument after the name is one part: "xSampling ySampling" and then any
+# options for subsampsrc.py. More than one part makes a multi-part file.
+#
+# Four things are required before a fixture is kept. The reference must rewrite
+# the PIZ file and the source to the same uncompressed bytes, or the oracle is
+# broken. Every chunk must be smaller than its samples (scripts/chunkpacked.py),
+# or it was stored raw and PIZ never ran; the pattern is made of consecutive
+# bit patterns so that even the 10-row last chunk compresses. Each part must be
+# more than one chunk. And what the reference reads from the PIZ file, through
+# scripts/exrpartdump, must be the pattern.
+#
+# A transcript of that reading would be 40 KB a file, so the golden is its
+# SHA-256: of the "<channel> <x> <y> <value>" lines exrpartdump prints, in each
+# channel's own coordinates, with the lines that describe the part kept beside
+# it. The test rebuilds those lines from what it decodes.
+#
+# The windows: the format wants a data window's corner and size to be multiples
+# of every channel's sampling, and the reference refuses a file where they are
+# not. So with ySampling 2 a chunk always starts on a row the channel holds. A
+# ySampling of 3 is what puts the second chunk's first row between two of the
+# channel's rows.
+emit_subsampled() {
+	local name=$1
+	shift
+	local scratch n=0 xs ys opts srcs="" got
+	scratch=$(mktemp -d)
+
+	for part in "$@"; do
+		read -r xs ys opts <<<"$part"
+		[ $# -eq 1 ] || opts="$opts --name part$n"
+		# shellcheck disable=SC2086
+		python3 scripts/subsampsrc.py $opts "$scratch/src$n.exr" "$xs" "$ys" >"$scratch/pattern$n.dump"
+		srcs="$srcs $scratch/src$n.exr"
+		n=$((n + 1))
+	done
+	if [ $# -eq 1 ]; then
+		cp "$scratch/src0.exr" "$scratch/src.exr"
+	else
+		# shellcheck disable=SC2086
+		exrmultipart -combine -i $srcs -o "$scratch/src.exr" >/dev/null
+	fi
+
+	exrmetrics --convert -z piz "$scratch/src.exr" -o "$scratch/piz.exr" >/dev/null
+	exrmetrics --convert -z none "$scratch/src.exr" -o "$scratch/src.plain.exr" >/dev/null
+	exrmetrics --convert -z none "$scratch/piz.exr" -o "$scratch/piz.plain.exr" >/dev/null
+	if ! cmp -s "$scratch/src.plain.exr" "$scratch/piz.plain.exr"; then
+		echo "FATAL: the reference decodes $name.exr differently from the file it" \
+			"was compressed from; the oracle is not usable." >&2
+		exit 1
+	fi
+	if ! got=$(python3 scripts/chunkpacked.py --min-chunks 2 "$scratch/src.plain.exr" "$scratch/piz.exr"); then
+		echo "FATAL: $name.exr: $got. A chunk stored raw never reaches PIZ." >&2
+		exit 1
+	fi
+
+	: >"$scratch/golden"
+	n=0
+	for part in "$@"; do
+		"$PARTDUMP" -part "$n" "$scratch/piz.exr" >"$scratch/ref$n.dump"
+		if ! got=$(python3 scripts/subsampcmp.py "$scratch/ref$n.dump" "$scratch/pattern$n.dump"); then
+			echo "FATAL: part $n of $name.exr is not the pattern as the reference" \
+				"reads it: $got" >&2
+			exit 1
+		fi
+		{
+			echo "part $n"
+			grep '^#' "$scratch/ref$n.dump"
+			echo "samples $(grep -vc '^#' "$scratch/ref$n.dump")"
+			echo "sha256 $(grep -v '^#' "$scratch/ref$n.dump" |
+				python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
+		} >>"$scratch/golden"
+		n=$((n + 1))
+	done
+
+	cp "$scratch/piz.exr" "$OUT/$name.exr"
+	cp "$scratch/golden" "$OUT/$name.sha256"
+	echo "  $name ($*)"
+}
+
+echo "generating subsampled PIZ fixtures (channels with fewer rows than the image)"
+PARTDUMP="$(mktemp -d)/exrpartdump"
+# shellcheck disable=SC2046
+c++ -std=c++17 -O1 -o "$PARTDUMP" scripts/exrpartdump/exrpartdump.cpp $(pkg-config --cflags --libs OpenEXR)
+# 60x42 is two PIZ chunks, the second a partial one of ten rows.
+emit_subsampled subsamp_2x2_piz "2 2 --origin 0,0"
+emit_subsampled subsamp_1x2_piz "1 2 --origin 6,-12"
+# No rows are missing at 2x1, so the defect never touched it: the control.
+emit_subsampled subsamp_2x1_piz "2 1 --origin 6,-12"
+emit_subsampled subsamp_2x3_piz "2 3 --origin -6,-9"
+# UINT channels beside the HALF ones, one at full resolution and one subsampled.
+emit_subsampled subsamp_mixed_2x2_piz "2 2 --origin 6,-12 --mixed"
+emit_subsampled subsamp_multipart_piz "2 2 --origin 0,0" "2 3 --origin 6,-12 --mixed"
 
 echo "done: $OUT"
 du -sh "$OUT"

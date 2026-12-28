@@ -1,0 +1,7 @@
+part 0
+# window 6 -12 65 29
+# channel BY 2 1 30 42
+# channel RY 2 1 30 42
+# channel Y 1 1 60 42
+samples 5040
+sha256 ff80730d48f961c811a090588af60957d96b740d56981a1003ba96ed67b9f6eb

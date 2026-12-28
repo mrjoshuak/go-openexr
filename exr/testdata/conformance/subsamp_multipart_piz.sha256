@@ -1,0 +1,16 @@
+part 0
+# window 0 0 59 41
+# channel BY 2 2 30 21
+# channel RY 2 2 30 21
+# channel Y 1 1 60 42
+samples 3780
+sha256 86ef93a45e8fe578f1bec244c6cee740b6a452075fcc66514eca43bbca18aeb6
+part 1
+# window 6 -12 65 29
+# channel BY 2 3 30 14
+# channel ID 1 1 60 42
+# channel RY 2 3 30 14
+# channel Y 1 1 60 42
+# channel ZS 2 3 30 14
+samples 6300
+sha256 8b377a3e348566b26f8aa374994fd87f18987eb9a4970f5be943633da126a3ff
