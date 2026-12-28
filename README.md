@@ -49,7 +49,7 @@ compression methods from lossless to aggressive.
 
 **Full Read/Write Support** — Unlike read-only alternatives, go-openexr provides complete write capabilities for generating EXR files in your pipelines.
 
-**Production-Ready Feature Set** — Implements all major OpenEXR capabilities including deep data, multi-part files, tiled storage with mipmap/ripmap support, and every OpenEXR compression type — eleven methods across twelve compression IDs, HTJ2K appearing as both HTJ2K256 and HTJ2K32 — including progressive HTJ2K decode.
+**Production-Ready Feature Set** — Implements all major OpenEXR capabilities including deep data, multi-part files, tiled storage with mipmap/ripmap support, and every compression type through OpenEXR 3.4 — eleven methods across twelve compression IDs, HTJ2K appearing as both HTJ2K256 and HTJ2K32 — including progressive HTJ2K decode.
 
 ### Features
 
@@ -70,7 +70,7 @@ go-openexr implements the complete [OpenEXR specification](https://openexr.com/)
 | Category                                   | Status                                     |
 | ------------------------------------------ | ------------------------------------------ |
 | Storage types (scanline, tiled, deep)      | ✅ Complete                                |
-| All compression types (12 IDs, 11 methods) | See [support matrix](#compression-support) |
+| All compression types through OpenEXR 3.4 (12 IDs, 11 methods) | See [support matrix](#compression-support) |
 | All pixel types (UINT, HALF, FLOAT)        | ✅ Complete                                |
 | Mipmap/Ripmap levels                       | ✅ Complete                                |
 | Multi-part files                           | ✅ Complete                                |
@@ -152,6 +152,9 @@ and we read what the reference writes. The exception is HTJ2K, where some
 reference-written files are refused with an error; the table and the HTJ2K
 section below say which.
 
+OpenEXR 3.5 adds two compression types, LJ2K and ZSTD, that this library does
+not read or write. Reading a file that uses one returns an error.
+
 `scripts/validate.sh` re-runs the whole matrix on each release. Comparisons are
 against the OpenEXR reference implementation via OpenImageIO's `oiiotool`,
 sample for sample: bit-identical for a lossless codec, and within a bound
@@ -201,8 +204,16 @@ Measured against two releases:
 | OpenEXR 3.5.5 | refused | refused | refused |
 
 A refused file returns an error wrapping `compression.ErrHTJ2KUnsupported`, which
-means the file is valid and this library cannot decode it. It is never returned
-as wrong pixels. Four kinds of file are refused:
+means the file is valid and this library cannot decode it. A file OpenEXR 3.4 or
+3.5 wrote is read exactly or refused, and is never returned as wrong pixels.
+
+That is measured for what OpenEXR's own writer produces and holds no further.
+go-jpeg2000 before 1.6.0 reads some JPEG 2000 features that OpenEXR does not
+use as wrong samples, with no error. An HTJ2K file from another writer that
+uses one has not been tested here and may read wrongly until this module moves
+to go-jpeg2000 1.6.0, which refuses them.
+
+Four kinds of file are refused:
 
 - **Tiles divided into tile-parts**, which is how OpenEXR 3.5 writes every HTJ2K
   chunk. go-jpeg2000 reads only the first part of each tile, so these are refused
@@ -248,8 +259,9 @@ why round-trip tests alone are not sufficient.
 ## Status
 
 **Production Ready** — This project implements the OpenEXR specification. Every
-compression type is verified against the reference implementation, with the
-limits on reading HTJ2K [stated above](#compression-support);
+compression type through OpenEXR 3.4 is verified against the reference
+implementation, with the limits on reading HTJ2K
+[stated above](#compression-support);
 [ROADMAP.md](ROADMAP.md) lists what is implemented but not yet verified that way.
 
 - 11 compression methods across 12 IDs (None, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA, DWAB, HTJ2K256, HTJ2K32)
