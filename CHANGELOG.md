@@ -105,6 +105,16 @@ that returned wrong pixels with no error. Both are older than 1.4.39.
   chunk too small to shrink, so it was stored raw and the codec never ran. It
   now covers six codecs at 2x1, 1x2, 2x2 and 2x3 and fails if any chunk is
   stored raw.
+- **libOpenEXR 3.4.0 misreads a subsampled channel when a chunk starts between
+  two of its rows**, and the gate's new 2x3 cases found it. Read in one call,
+  3.4.0 puts those rows one line too early: 540 of the 3360 samples of a ZIP
+  file written here, and the same 540 of a ZIP file its own `exrmetrics`
+  wrote. It takes a ySampling that does not divide the chunk height, such as
+  3, and a compression with several scanlines to a chunk. The line at fault,
+  in `generic_unpack`, is in the source from 3.3.0 to 3.4.13, and 3.4.14 and
+  3.5.0 replace it. The files are right, and this library reads them as 3.5.5
+  does. The gate reads these cases a line at a time, which 3.4.0 places
+  correctly, and reports what the whole read does.
 - **`gap` was called in twenty places in `scripts/validate.sh` and defined
   nowhere.** A missing reference tool dropped its check from the run and from
   the summary, under `STRICT` too. It counts as a skip now.

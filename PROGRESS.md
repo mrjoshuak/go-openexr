@@ -92,6 +92,19 @@ the read direction had never been checked against one.
       and its check dropped out of the run and out of the summary line, under
       `STRICT` as well. The two gate logs kept from the v1.4.39 runs reach none
       of the twenty. It is defined now and counts as a skip.
+- [x] The first CI run of this branch failed both gates on three of the new
+      subsampled cases: zip, piz and pxr24 at 2x3, 540, 240 and 540 of 3360
+      samples. The files are right. libOpenEXR 3.4.0, which CI builds, puts a
+      subsampled channel's rows one line too early in the caller's buffer when
+      a chunk of several scanlines starts between two of them and is read in
+      one call. Reproduced here against a local build of 3.4.0: it reads a ZIP
+      file its own `exrmetrics` wrote with the same 540 samples out of place,
+      and 3.5.5 reads that file exactly. The line at fault is in
+      `generic_unpack` in OpenEXRCore's unpack.c, in the source from 3.3.0 to
+      3.4.13; 3.4.14 and 3.5.0 replace it. Read a line at a time, 3.4.0 agrees
+      with this library on all 24 cases, so `exrpartdump` has `-lines` and the
+      section uses it. The whole read is still run and reported, and fails on
+      a release that has the fix.
 
 **`exrcheck`**
 
@@ -195,7 +208,8 @@ Measured gaps, recorded rather than omitted:
   skipped. The one failure is `staticcheck`, whose installed build cannot read
   Go 1.27's export data and stops before it looks at any code. The mutation
   harness ran whole as well: 95 mutations, 309 test runs, every one as its
-  entry declares. CI builds OpenEXR 3.4.0 and has not seen this branch.
+  entry declares. That run was against 3.5.5 and could not see what CI's
+  3.4.0 does with the 2x3 cases; see "The gate itself" above.
 - Go 1.23 and 1.24 were used for `./compression` only.
 - B44 and B44A still refuse a channel with ySampling above 1, in both
   directions, and the multi-part writer refuses one for any codec. The
