@@ -1,5 +1,197 @@
 # go-openexr Progress Tracker
 
+## After 1.4.39: what the long-code fix turned up
+
+### Date: December 27, 2026
+
+Branch: `gh-8-followup`, created from fa29f8c, which is d8474b8 (v1.4.39) plus
+the four `exrcheck` commits. Open: not merged, not pushed, no release. It
+collects five topic branches, each in its own worktree under `.worktrees/`:
+`followup-exrcheck`, `followup-fixtures` and `followup-huffman` from d8474b8,
+`followup-piz-ysampling` from 1f92f84 and `followup-htj2k` from fa29f8c. Their
+commits were cherry-picked here, `exrcheck` first, then the fixtures, PIZ,
+HTJ2K and Huffman; the topic branches are left in place until this one lands.
+
+Working issue 8 left a list of things seen and not touched. Going through it
+found two defects that return wrong pixels with no error, both older than
+1.4.39 and neither caused by it.
+
+**PIZ with a vertically subsampled channel**
+
+- [x] `pizChannelContiguousToScanline` and `pizScanlineToChannelContiguous`
+      counted a row of every channel on every scanline. With a ySampling above
+      1 the size they worked out was wrong, and both returned the data
+      unrearranged ("to avoid panic"). The reader handed channel-ordered bytes
+      up as scanlines and the writer compressed scanline-ordered bytes. On
+      `Flowers.exr` rewritten as PIZ by `exrmetrics` (OpenEXR 3.5.5), 796,051
+      of 863,184 samples read wrong, and the reference read the same number
+      wrong from the PIZ file written here. ZIP through the same harness was 0
+      both ways. Both are 0 now. One `pizChunkLayout` serves both directions,
+      and a size that does not match is `ErrInvalidChunkSize`.
+- [x] Reads were wrong in every release tested back to v1.0.7. Writes produced
+      files the reference accepts and misreads from v1.4.16 to v1.4.39; before
+      13a739c the reference refused them outright. `YCOutputFile` defaults to
+      ZIP, so it takes a caller who chose PIZ.
+- [x] The two mistakes mirrored, so those versions read their own files back
+      correctly. A subsampled PIZ file written by v1.4.16 to v1.4.39 now reads
+      here as it reads everywhere else: wrong, with no error. Measured on a
+      v1.4.39-written `Flowers.exr`: 0 samples wrong read by v1.4.39, 796,051
+      read by this branch, the same 796,051 as the reference decodes it.
+      Nothing in the file says which it is, and there is no repair path. The
+      way to recover one is to read it with v1.4.39 or earlier and rewrite it.
+- [x] Why the gate missed it: its subsampled section wrote 16x16 images, and a
+      PIZ chunk that small does not shrink, so it was stored raw and the codec
+      never ran. The same was true of every ZIPS chunk. The section now writes
+      60x42 images at 2x1, 1x2, 2x2 and 2x3 for six codecs and fails if any
+      chunk is stored raw.
+- [x] Six reference-written fixtures (`subsamp_*_piz.exr`), compressed by
+      `exrmetrics` from sources written byte by byte by `scripts/subsampsrc.py`,
+      since `oiiotool` cannot open a subsampled file.
+
+**HTJ2K files the reference writes**
+
+The README said no reference-written HTJ2K file could exist, because
+OpenImageIO cannot write one. `exrmetrics --convert -z htj2k32` writes them, and
+the read direction had never been checked against one.
+
+- [x] Files from OpenEXR 3.5 read as wrong pixels with no error: 17,020 of the
+      22,720 samples in the two `grad_half` fixtures. OpenEXR 3.5 divides each
+      tile into one tile-part per resolution, and go-jpeg2000 before 1.6.0
+      decodes only the first. Bisected to go-jpeg2000 91963f5, first tagged
+      v1.6.0-beta.1; v1.5.7 to v1.5.12 behave as v1.5.6 does. Joshua's
+      decision, December 27: stay on the stable v1.5.x and return an error
+      until 1.6.0 is final.
+      `htj2kCheckTileParts` walks the tile-part headers before every decode.
+      A divided tile whose later parts hold only empty packets, which is a
+      chunk of constant color, loses nothing and still reads.
+- [x] A UINT channel read as the bits of a float: 429497 came back as
+      1221703456. OpenEXR stores UINT as plain unsigned integers with no NLT
+      segment; this library decodes 32-bit data through `DecodeFloat` and
+      stored the result's bits, which is right only for a component under NLT
+      type 3, the form this library writes. go-jpeg2000 has no 32-bit integer
+      decode at v1.5.6 or at its main, so this is refused too, and the bump
+      will not change that.
+- [x] One exported name, `compression.ErrHTJ2KUnsupported`: valid data the
+      reference reads and this package cannot decode. The two refusals above
+      wrap it, and so do the two that already existed (HALF mixed with 32-bit
+      channels, and subsampled channels).
+- [x] The gate reads what the reference writes: half, float and uint at both
+      block sizes, each read exactly or refused with that error, and a refusal
+      passes only for a UINT channel or a divided tile. Against OpenEXR 3.5.5
+      all six are refused. Against a locally built 3.4.0, whose tiles are not
+      divided, half and float read exactly and uint is refused.
+- [x] With go-jpeg2000 v1.6.0-beta.5 swapped in through a scratch module, the
+      reference's HALF and FLOAT files read exactly and its UINT files return
+      an error from go-jpeg2000.
+
+**The gate itself**
+
+- [x] `gap` was called in twenty places in `scripts/validate.sh` and defined
+      nowhere. A reference tool that was missing printed "command not found"
+      and its check dropped out of the run and out of the summary line, under
+      `STRICT` as well. The two gate logs kept from the v1.4.39 runs reach none
+      of the twenty. It is defined now and counts as a skip.
+
+**`exrcheck`**
+
+- [x] It kept its own account of how many bytes a chunk holds and disagreed
+      with the readers twice: it rounded every mipmap and ripmap level up
+      whatever the header said, and it gave chunks stored raw to the RLE and
+      ZIP decoders. Eighteen valid files were reported INVALID, six of the
+      corpus's noise files and twelve written by `exrmaketiled`. It now takes
+      level sizes and tile counts from the header and shares
+      `internal/chunkgeom` with the readers. Over 83 files, the repository's
+      and twelve more from `exrmaketiled`, it agrees with `oiiotool` on every
+      one `oiiotool` can open: 78 valid and 3 refused by both. The other two
+      have subsampled channels.
+- [x] It accepts both HTJ2K compressions, which it did not know.
+- [x] Eight tiled fixtures with levels (`tiled_{mip,rip}_{down,up}_{zip,piz}`),
+      written by `exrmaketiled`.
+
+**Fixtures that were never valid**
+
+- [x] `comp_rle.exr`, `comp_piz.exr` and `tiled.exr` directly under
+      `exr/testdata/` were written by an early version of this library. The
+      reference refuses the first two. It reads the third as noise with 325
+      NaNs: v1.0.0's tile writer ran ZIP's two passes in the wrong order and
+      without the predictor's bias, 9 tiles of 9. The tests that read them
+      logged the errors as warnings. All three are replaced by files the
+      reference's tools wrote (`scripts/gen-reference-testdata.sh`), and every
+      file in that directory is now held to what the reference decodes from it
+      (`exr/testdata/reference_hashes.golden`; a crop for the two DWA files).
+      No library defect came out of making those tests assert.
+- [x] `exrutil.ValidateFile` never decoded a chunk, and its comment said
+      "comprehensive validation". The comment and the README say what it does;
+      its behavior is unchanged.
+
+**Huffman cases the reference refuses**
+
+`scripts/hufref/run.sh` compiles the reference's `internal_huf.c` as it is and
+runs each test vector through `fasthuf_decode` and `hufDecode`. Every verdict
+below was run, on v3.4.0 and v3.5.5. Which decoder a reader gets is fixed when
+OpenEXR is compiled: the fast one on x86, x86-64 and Apple clang for blocks of
+more than 128 bits, the slow one everywhere else.
+
+- [x] A run that passes the last value was cut short and returned as complete.
+      Both decoders refuse it. `ErrHuffmanOverflow`.
+- [x] A zero run in the packed code table that passes the last symbol was cut
+      short. Both refuse it.
+- [x] Code lengths that are not a prefix code under the reference's canonical
+      numbering are refused when the table is built. The two decoders disagree
+      on these and return different symbols where both accept. Books that are
+      prefix-free but incomplete, and 58-bit codes, are still accepted.
+- [x] `PIZDecompress` and `PIZDecompressBytes` parsed the Huffman block
+      themselves and did not check the bit count against the bytes present.
+      They call `hufDecompressInto` now, as the readers' path always did.
+- [x] `DecodeInto` returned nil for no input and a non-empty buffer.
+- [x] A code or run count that starts inside the declared bits and ends past
+      them, inside the stream's last byte, decodes. 1.4.39 made that an error;
+      the fast decoder reads all of these and the slow one the long codes.
+- [x] A run count of 0 stays a no-op, as in `hufDecode`, and is pinned.
+
+Waiting for Joshua:
+
+- **Bits declared after the last value.** `hufDecode` refuses them.
+  `fasthuf_decode` stops at the last value, so on x86-64 and macOS the
+  reference reads a block whose writer counted its padding, with the right
+  output. Rule 3 of docs/CONFORMANCE.md says such a block is read, and this
+  branch still reads it, as 1.4.39 did. The stricter reading is written and
+  tested: 5041269 on `followup-huffman`, with 24 vectors and a mutation. It is
+  not on this branch. Nothing pins the lenient behavior yet.
+- **Whether to bring it out as 1.4.40**, and the wording about files written by
+  v1.4.16 to v1.4.39.
+
+Measured gaps, recorded rather than omitted:
+
+- The whole of `scripts/validate.sh` has not been run on this branch. Its
+  changed sections were run through scratch runners against Homebrew OpenEXR
+  3.5.5, and CI builds 3.4.0. The first full run is the one CI makes.
+- Go 1.23 and 1.24 were used for `./compression` only.
+- B44 and B44A still refuse a channel with ySampling above 1, in both
+  directions, and the multi-part writer refuses one for any codec. The
+  reference reads and writes them. DWAA was measured and is right: `Flowers.exr`
+  written here as DWAA reads back through the reference as close to the source
+  as the reference's own DWAA.
+- `Header.Validate` and the writers accept a data window that is not a multiple
+  of a channel's sampling. The reference refuses such a file.
+- The readers refuse an image more than 65,536 pixels on a side, which the
+  reference reads, and accept a chunk longer than its samples, which it
+  refuses.
+- `exrcheck` does not decode PXR24, B44, DWA or HTJ2K chunks, so damage inside
+  one passes, and it does not look inside multi-part or deep parts. LJ2K and
+  ZSTD (compressions 12 and 13 in OpenEXR 3.5) are not known to this library.
+- An undivided HTJ2K codestream that uses PPM or PPT would be decoded with its
+  packed packet headers ignored. No reference writer produces one.
+- Reading the reference's UINT HTJ2K files needs a 32-bit integer decode in
+  go-jpeg2000, which is work in that repository.
+- DWA is held to the reference on a 32x32 crop, and the deep fixture on sample
+  counts, not values.
+- `DecodeIntoWithBits`, the function PIZ and DWA decode through, has no
+  committed benchmark. `BenchmarkFastHufDecoderDecodeInto` times `DecodeInto`,
+  which no codec calls. Copies of the loop from each commit, timed in rotation
+  in one binary, showed no commit here slower than d8474b8, on a machine too
+  loaded to resolve less than about 4%.
+
 ## PIZ and DWA: long Huffman codes decoded short, with no error
 
 ### Date: December 27, 2026
