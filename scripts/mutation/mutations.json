@@ -2702,6 +2702,55 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "exrcheck-refuses-htj2k",
+      "codec": "HTJ2K",
+      "description": "exrcheck does not know the two HTJ2K compressions and reports every such file invalid",
+      "spec": "OpenEXR 3.4 openexr_attr.h exr_compression_t: EXR_COMPRESSION_HTJ2K256 = 10 and EXR_COMPRESSION_HTJ2K32 = 11 are compressions of the format. exrcheck's list ended at DWAB = 9, so it called the header's compression invalid and then every chunk's.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\t\texr.CompressionHTJ2K256,\n\t\texr.CompressionHTJ2K32,\n",
+          "new": ""
+        },
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "exr.CompressionDWAB,\n\t\texr.CompressionHTJ2K256, exr.CompressionHTJ2K32:\n",
+          "new": "exr.CompressionDWAB:\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsReferencePIZ"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsRawStoredChunks"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsTiledLevels"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsHTJ2K"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsConformanceCorpus"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

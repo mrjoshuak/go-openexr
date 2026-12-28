@@ -16,7 +16,8 @@
 # verifies that before writing the golden.
 #
 # Requires: oiiotool (brew install openimageio), and exrmaketiled and exrmetrics
-# (brew install openexr) for the tiled files with levels.
+# (brew install openexr), version 3.4 or later, for the tiled files with levels
+# and the HTJ2K files. 3.4 is the first release with HTJ2K.
 # Run from the repository root.
 
 set -euo pipefail
@@ -33,6 +34,13 @@ if ! command -v exrmaketiled >/dev/null 2>&1 || ! command -v exrmetrics >/dev/nu
 	echo "exrmaketiled or exrmetrics not found; install OpenEXR to regenerate the corpus" >&2
 	exit 1
 fi
+case "$(exrmetrics --help 2>&1)" in
+*htj2k32*) ;;
+*)
+	echo "this exrmetrics cannot write HTJ2K; install OpenEXR 3.4 or later" >&2
+	exit 1
+	;;
+esac
 
 # A smooth 4-corner gradient. Every pixel differs from its neighbours, so a
 # stride or offset error cannot hide the way it can in constant-colour data,
@@ -360,6 +368,40 @@ emit_levels tiled_mip_down -m -d
 emit_levels tiled_mip_up -m -u
 emit_levels tiled_rip_down -r -d
 emit_levels tiled_rip_up -r -u
+
+# The two HTJ2K compressions, for cmd/exrcheck, which reports on chunks and not
+# on pixels. 71x40 is one chunk at 256 rows and two at 32, the second partial.
+#
+# exrmetrics writes them, because whether oiiotool can depends on how it was
+# built. The control is that the reference decodes what it wrote: uncompressed
+# rewrites of the HTJ2K file and of its source must be the same bytes.
+emit_htj2k() {
+	local comp=$1 src=$OUT/grad_half_none.exr name=grad_half_$1
+	local scratch none_size this_size
+	scratch=$(mktemp -d)
+
+	exrmetrics --convert -z "$comp" "$src" -o "$OUT/$name.exr" >/dev/null
+	exrmetrics --convert -z none "$src" -o "$scratch/src.exr" >/dev/null
+	exrmetrics --convert -z none "$OUT/$name.exr" -o "$scratch/back.exr" >/dev/null
+	if ! cmp -s "$scratch/src.exr" "$scratch/back.exr"; then
+		echo "FATAL: the reference decodes $name.exr differently from its source;" \
+			"the oracle is not usable." >&2
+		exit 1
+	fi
+
+	none_size=$(wc -c <"$src")
+	this_size=$(wc -c <"$OUT/$name.exr")
+	if [ "$this_size" -ge "$none_size" ]; then
+		echo "FATAL: $name.exr ($this_size b) did not shrink below its source" \
+			"($none_size b); the chunks were stored raw." >&2
+		exit 1
+	fi
+	echo "  $name (71x40 half)"
+}
+
+echo "generating HTJ2K fixtures"
+emit_htj2k htj2k256
+emit_htj2k htj2k32
 
 echo "done: $OUT"
 du -sh "$OUT"

@@ -71,6 +71,24 @@ func TestValidateFileAcceptsTiledLevels(t *testing.T) {
 	}
 }
 
+// TestValidateFileAcceptsHTJ2K covers the two HTJ2K compressions, 256 and 32
+// rows to a chunk. exrcheck did not know either and called both invalid.
+func TestValidateFileAcceptsHTJ2K(t *testing.T) {
+	for name, want := range map[string]exr.Compression{
+		"grad_half_htj2k256": exr.CompressionHTJ2K256,
+		"grad_half_htj2k32":  exr.CompressionHTJ2K32,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := conformancePath(name)
+			_, f := openFixture(t, path)
+			if got := f.Header(0).Compression(); got != want {
+				t.Fatalf("%s is compressed with %s, want %s", path, got, want)
+			}
+			requireValid(t, path)
+		})
+	}
+}
+
 // TestValidateFileAcceptsConformanceCorpus runs exrcheck over every file the
 // reference implementation wrote for this repository.
 func TestValidateFileAcceptsConformanceCorpus(t *testing.T) {
@@ -129,6 +147,9 @@ func TestValidateFileRejectsDamagedChunks(t *testing.T) {
 		{"noise_half_zip", "moved", move},
 		{"noise_half_piz", "truncated", truncate},
 		{"noise_half_piz", "extended", extend},
+		// HTJ2K chunks are not decoded, but their place is checked.
+		{"grad_half_htj2k256", "moved", move},
+		{"grad_half_htj2k32", "moved", move},
 		{"tiled_mip_down_zip", "truncated", truncate},
 		{"tiled_mip_down_zip", "extended", extend},
 		{"tiled_mip_down_zip", "moved", move},

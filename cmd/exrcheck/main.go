@@ -604,6 +604,8 @@ func validateCompression(header *exr.Header, part int, versionField uint32, resu
 		exr.CompressionB44A,
 		exr.CompressionDWAA,
 		exr.CompressionDWAB,
+		exr.CompressionHTJ2K256,
+		exr.CompressionHTJ2K32,
 	}
 
 	valid := false
@@ -889,7 +891,8 @@ func validateChunkDecompression(data []byte, comp exr.Compression, grids []compr
 
 	switch comp {
 	case exr.CompressionPXR24, exr.CompressionB44, exr.CompressionB44A,
-		exr.CompressionDWAA, exr.CompressionDWAB:
+		exr.CompressionDWAA, exr.CompressionDWAB,
+		exr.CompressionHTJ2K256, exr.CompressionHTJ2K32:
 		// These are not decoded, so nothing more is known about them. The
 		// bound below is not applied either: the reference reads a B44 chunk
 		// with a few bytes to spare after its blocks.
