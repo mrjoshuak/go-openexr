@@ -17,6 +17,16 @@ import (
 // j2kOnlyEmptyPackets and j2kHasSegment, and do what htj2k_tileparts_test.go
 // says with the tests and fixtures. ErrHTJ2KUnsupported and the other marker
 // helpers have other users.
+//
+// Two more things belong to that change, and neither can be done before it.
+// go-jpeg2000 1.6.0 returns jpeg2000.ErrUnsupportedFeature, which 1.5 does
+// not have, for a valid codestream that uses something it does not implement.
+// An error from a decode call here that is one has to be wrapped in
+// ErrHTJ2KUnsupported, or the README's sentence that a refused file returns
+// that error stops being true. And 1.6.0 changes what is read without any
+// change here: a codestream cut short is an error where 1.5 returned part of
+// it, and features 1.5 read as wrong samples are refused. The changelog entry
+// for the bump has to tell users so.
 
 var errHTJ2KTileParts = fmt.Errorf("%w: it divides a tile into tile-parts, as OpenEXR 3.5 writes it; "+
 	"rewrite the file with another compression, such as ZIP, to read it", ErrHTJ2KUnsupported)

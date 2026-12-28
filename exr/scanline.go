@@ -27,6 +27,10 @@ var (
 	// channel's bytes to another, which is why this is an error and not a
 	// best-effort read. The reference implementation reads these files.
 	// OpenImageIO refuses them.
+	//
+	// HTJ2K cannot carry a subsampled channel either, and says so under
+	// another name: reading one returns an error that wraps
+	// compression.ErrHTJ2KUnsupported, and not this one.
 	ErrSubsampledChannels = errors.New("exr: subsampled channels (ySampling > 1) are not supported")
 )
 

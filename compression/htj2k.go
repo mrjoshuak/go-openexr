@@ -20,10 +20,10 @@ var (
 	ErrHTJ2KInvalidMagic = errors.New("compression: invalid HTJ2K magic number")
 	ErrHTJ2KChannelMap   = errors.New("compression: invalid HTJ2K channel map")
 
-	// ErrHTJ2KUnsupported reports HTJ2K data that is valid, and that the
-	// OpenEXR reference implementation reads, but that this package cannot
-	// decode. It is not corruption: another reader will decode the file. The
-	// error that wraps it says what the data holds.
+	// ErrHTJ2KUnsupported reports HTJ2K data that is valid but that this
+	// package cannot decode. It is not corruption: another reader will decode
+	// the file. Test for it with errors.Is. The error that wraps it says what
+	// the data holds.
 	ErrHTJ2KUnsupported = errors.New("compression: valid HTJ2K data that this version of go-openexr cannot decode")
 )
 
