@@ -5,6 +5,121 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.40] - UNRELEASED
+
+Follows 1.4.39. Going through what that fix left untouched found two defects
+that returned wrong pixels with no error. Both are older than 1.4.39.
+
+### Upgrading
+- **A PIZ file with a vertically subsampled channel, written by v1.4.16 to
+  v1.4.39, is wrong on disk.** Those versions read their own such files back
+  correctly, because the reader and the writer made the same mistake in
+  opposite directions. Every other reader gets wrong pixels from them, and from
+  this release so does this one, with no error: nothing in the file says which
+  kind it is. To recover one, read it with v1.4.39 or earlier and write it
+  again, with any compression. It takes a channel with ySampling above 1 and
+  PIZ together. `YCOutputFile` writes ZIP unless told otherwise, and ZIP was
+  never affected.
+- **HTJ2K files that used to read wrongly now return an error** that wraps
+  `compression.ErrHTJ2KUnsupported`. See the two entries under Fixed.
+
+### Fixed
+- **PIZ was wrong whenever a channel had ySampling above 1, reading and
+  writing.** A channel sampled every second row has a row in a chunk only where
+  y is a multiple of 2. PIZ compresses a chunk one channel at a time, so the
+  rows are regrouped on the way in and out, and both helpers regrouped them as
+  if every channel had a row on every scanline. The size they worked out was
+  then wrong, and they returned the data as it stood. On `Flowers.exr`
+  rewritten as PIZ by the reference, **796,051 of 863,184 samples** read wrong,
+  and the reference read the same number wrong from the PIZ file written here.
+  Both are 0 now, and ZIP through the same comparison was 0 throughout.
+
+  Reads were wrong in every release tested, back to v1.0.7. Before v1.4.16 the
+  reference refused the files this library wrote; from v1.4.16 it accepted and
+  misread them.
+- **HTJ2K files written by OpenEXR 3.5 read as wrong pixels.** OpenEXR 3.5
+  divides each tile into one tile-part per resolution, and go-jpeg2000 before
+  1.6.0 decodes only the first, so a chunk came back as a blurred image of the
+  right size: 17,020 of 22,720 samples wrong in two 71x40 test files. Such a
+  chunk is refused until this module can move to go-jpeg2000 1.6.0. A chunk of
+  one constant color loses nothing in its later tile-parts and still reads.
+  HALF and FLOAT files from OpenEXR 3.4, which does not divide tiles, read
+  exactly, as before.
+- **A UINT channel in an HTJ2K file the reference wrote read as the bits of a
+  float.** 429497 came back as 1221703456. OpenEXR stores UINT channels as
+  plain unsigned integers, and go-jpeg2000 cannot return integers that wide, so
+  the chunk is refused. UINT files written by this library store the channel
+  another way and read back exactly, as before.
+- **A Huffman run that passed the end of the output was cut short** and the
+  block returned as complete. Both of the reference's decoders refuse it. It is
+  `ErrHuffmanOverflow` now, which nothing returned before.
+- **A Huffman code table whose zero run passed the last symbol was cut short.**
+  Both of the reference's decoders refuse it.
+- **Code lengths that are not a prefix code were accepted.** The reference's
+  two decoders disagree about them and return different symbols where both
+  accept. No encoder that builds its book from a Huffman tree writes one.
+- **`PIZDecompress` and `PIZDecompressBytes` did not check the bit count
+  against the bytes present**, and returned nil for a block that claimed more
+  bits than it had. They decode through the same function as the readers now.
+  For a block whose symbol range is out of bounds they return
+  `ErrHuffmanCorrupted` where they returned `ErrPIZCorrupted`.
+- **`DecodeInto` returned nil for no input and a non-empty buffer.**
+- **A Huffman code that ends a few bits past the declared bit count, inside
+  the last byte, is read again.** 1.4.39 made every such block an error. The
+  reference reads them.
+- **`exrcheck` reported valid files INVALID**: tiled files with mipmap or
+  ripmap levels, whose sizes it rounded up whatever the header said, and files
+  with a chunk stored raw under RLE, ZIP or ZIPS. It also did not know the two
+  HTJ2K compressions. It takes a chunk's size from the header now, by the same
+  rule the readers use.
+
+### Added
+- `compression.ErrHTJ2KUnsupported`: HTJ2K data that is valid, that the
+  reference reads, and that this package cannot decode. The two refusals above
+  wrap it, and so do the two that already existed, for HALF channels mixed
+  with FLOAT or UINT and for subsampled channels. Their messages are unchanged
+  after the prefix.
+
+### Changed
+- A PIZ chunk that decodes to a size its channel list does not call for is
+  `ErrInvalidChunkSize`. It used to be passed on unrearranged.
+- `exrutil.ValidateFile` is documented as what it is: it opens the file and
+  checks the first part's header, and does not decode pixels. Its behavior is
+  unchanged.
+
+### Gate
+- **Reading HTJ2K is gated against the reference for the first time.** The
+  README said no reference-written HTJ2K file could exist. `exrmetrics` writes
+  them, and the gate now has it write half, float and uint at both block sizes.
+  Each must read exactly or be refused as unsupported, and a refusal passes
+  only for a UINT channel or a divided tile.
+- **The subsampled section could not fail for PIZ.** Its 16x16 images made a
+  chunk too small to shrink, so it was stored raw and the codec never ran. It
+  now covers six codecs at 2x1, 1x2, 2x2 and 2x3 and fails if any chunk is
+  stored raw.
+- **`gap` was called in twenty places in `scripts/validate.sh` and defined
+  nowhere.** A missing reference tool dropped its check from the run and from
+  the summary, under `STRICT` too. It counts as a skip now.
+- `comp_rle.exr`, `comp_piz.exr` and `tiled.exr` under `exr/testdata/` were
+  written by an early version of this library and were not valid files. The
+  reference refuses two and reads the third as noise. They are replaced by
+  files the reference's tools wrote, and every file in that directory is held
+  to what the reference decodes from it.
+- New reference-written fixtures: six PIZ files with subsampled channels,
+  eight tiled files with mipmap and ripmap levels in both rounding modes, and
+  four HTJ2K files.
+- `scripts/hufref` compiles the reference's `internal_huf.c` and runs every
+  Huffman test vector through both of its decoders, so each verdict the tests
+  record was run and not read off the source.
+- Twenty-five mutations put these defects back one at a time. The tests that
+  existed survive each and the new ones kill it.
+
+### Note
+- Bits declared after a Huffman block's last value are still accepted. The
+  reference's slow decoder refuses them and its fast one reads them.
+- B44 and B44A still refuse a channel with ySampling above 1, which the
+  reference reads.
+
 ## [1.4.39] - 2026-12-27
 
 Fixes [#8](https://github.com/mrjoshuak/go-openexr/issues/8). A PIZ or DWA
