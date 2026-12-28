@@ -4,8 +4,8 @@
 
 ### Date: December 27, 2026
 
-Branch: `gh-8`, created from 82ba14a for the report in issue 8. Open, not
-merged: it is waiting for review.
+Branch: `gh-8`, created from 82ba14a for the report in issue 8. Closed
+December 27, 2026: fast-forwarded into main and released as v1.4.39.
 
 An outside report: a 4096x2048 PIZ HDRI (ambientCG DayEnvironmentHDRI009, 4K)
 decoded with horizontal bands, and the same pixels stored as ZIP decoded
@@ -109,9 +109,9 @@ Measured gaps, recorded rather than omitted:
 - The fixture's noise comes from `oiiotool`, and another version may draw it
   differently. Nothing in the generator can tell whether a regenerated file
   still has long codes; the mutation entry is what would.
-- CHANGELOG.md is not touched on this branch. The `exrdisplay` branch holds an
-  unreleased section at the same place, and the entry is better written when
-  the release it belongs to is known.
+- The `exrdisplay` branch holds an unreleased section headed 1.4.39 at the top
+  of CHANGELOG.md. This release took that number, so that section needs the
+  next one when the branch is brought up to main.
 
 ## Tiled, mipmapped and ripmapped writing: gated by the reference
 

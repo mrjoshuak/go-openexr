@@ -5,6 +5,72 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.39] - 2026-12-27
+
+Fixes [#8](https://github.com/mrjoshuak/go-openexr/issues/8). A PIZ or DWA
+chunk whose Huffman codes run to 18 bits or more could decode short and return
+no error.
+
+### Fixed
+- **PIZ and DWA could decode a chunk short, with no error.** The Huffman
+  decoder moved bits from its back buffer to its front buffer once per symbol.
+  A transfer that emptied the back buffer could leave fewer bits in front than
+  the next code needed while input was still unread. The lookup failed, the
+  loop took the branch meant for end-of-stream padding, and the decoder
+  returned nil with the rest of a pooled buffer unwritten. On the reported
+  file, a 4096x2048 PIZ HDRI, 28 of 64 chunks came back as horizontal bands:
+  **11,009,892 of 33,554,432 samples** differed from an uncompressed copy
+  written by `oiiotool`. All of them match now.
+
+  The transfer repeats until a whole code is in front, as
+  `FastHufDecoder_refill` does in the reference, in `DecodeInto`, in
+  `DecodeIntoWithBits`, and before a run count. The report came with the
+  diagnosis, a failing test and the change to the two loop conditions, and all
+  three were right.
+
+  It takes a code of at least 18 bits. A model of the refill finds no failing
+  stream at 17, and every PIZ fixture was a few thousand samples with codes
+  shorter than that, which is why `go test ./...` was green throughout.
+- **A Huffman block that decodes short is an error.** `DecodeIntoWithBits`
+  returned nil however little it had written, which is what made the defect
+  above silent. It now returns `ErrHuffmanCorrupted` unless it filled the
+  buffer, as rule 4 of docs/CONFORMANCE.md requires.
+
+  This reaches callers of the exported `PIZDecompress` and
+  `PIZDecompressBytes` that pass a larger value count than the chunk holds,
+  which is what width x height x channels is for subsampled channels. They used
+  to get nil and a partly unwritten buffer, and now get the error.
+  `PIZDecompressBytesChannels` takes the count per channel.
+- **`exrcheck` reported valid PIZ files INVALID.** It was one of those callers.
+  The count it passed is right only for HALF channels with no subsampling, so
+  reference-written files with FLOAT or UINT channels, or with a chunk stored
+  raw, were reported INVALID. It now builds the per-channel counts the readers
+  build. `cmd/exrcheck` has its first tests.
+- **A reused Huffman decoder could keep one entry of its last code book.**
+  `Reset` cleared the lookup table up to the highest entry the last book had
+  used, and skipped the loop when that entry was 0. After a malformed book
+  whose one short code was 14 zero bits, a later stream cut inside a long code
+  could decode to the earlier book's symbol with no error.
+
+### Gate
+- `exr/testdata/conformance/longcodes_half_piz.exr`, a 3072x32 PIZ chunk
+  written by `oiiotool` with codes long enough to reach the defect, checked
+  against the reference's own SHA-1 of the samples it decodes. Without the fix
+  294,912 of its 393,216 samples were wrong.
+- Five mutations put the defects above back one at a time
+  (`huffman-refill-once`, `huffman-run-count-refill-once`,
+  `huffman-short-decode-accepted`, `huffman-reset-keeps-entry-zero`,
+  `exrcheck-piz-full-grid-count`). The tests that existed survive all of them,
+  and the new ones kill each.
+- The amd64 gate job runs on ubuntu-24.04, as the arm64 job already did. The
+  pinned OpenImageIO does not build under the GCC 15 of ubuntu-26.04, so on
+  `ubuntu-latest` the job stopped in setup and the gate never ran.
+
+### Note
+- Two cases the reference rejects are still accepted: bits left over once the
+  output is full, and a run that would pass the end of the output, which is
+  clamped. PROGRESS.md lists these and four more of the same kind.
+
 ## [1.4.38] - 2026-08-23
 
 ### Added
