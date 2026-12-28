@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.4.40] - UNRELEASED
+## [1.4.40] - 2026-12-27
 
 Follows 1.4.39. Going through what that fix left untouched found two defects
 that returned wrong pixels with no error. Both are older than 1.4.39.
@@ -22,6 +22,11 @@ that returned wrong pixels with no error. Both are older than 1.4.39.
   never affected.
 - **HTJ2K files that used to read wrongly now return an error** that wraps
   `compression.ErrHTJ2KUnsupported`. See the two entries under Fixed.
+- **Three kinds of damaged Huffman block that used to return pixels now return
+  an error**, in PIZ and DWA chunks: a run that passes the end of the output,
+  a code table whose zero run passes the last symbol, and code lengths that
+  are not a prefix code. The reference refuses the first two as well, and no
+  encoder that builds its code book from a Huffman tree writes the third.
 
 ### Fixed
 - **PIZ was wrong whenever a channel had ySampling above 1, reading and
@@ -86,6 +91,9 @@ that returned wrong pixels with no error. Both are older than 1.4.39.
 - `exrutil.ValidateFile` is documented as what it is: it opens the file and
   checks the first part's header, and does not decode pixels. Its behavior is
   unchanged.
+- The README says its compression list runs through OpenEXR 3.4. OpenEXR 3.5
+  adds LJ2K and ZSTD, which this library does not read or write; reading a
+  file that uses one returns an error.
 
 ### Gate
 - **Reading HTJ2K is gated against the reference for the first time.** The
@@ -111,12 +119,21 @@ that returned wrong pixels with no error. Both are older than 1.4.39.
 - `scripts/hufref` compiles the reference's `internal_huf.c` and runs every
   Huffman test vector through both of its decoders, so each verdict the tests
   record was run and not read off the source.
-- Twenty-five mutations put these defects back one at a time. The tests that
-  existed survive each and the new ones kill it.
+- Twenty-six mutations put these defects back one at a time, or undo a
+  reading the release decided on. The tests that existed survive each and the
+  new ones kill it.
 
 ### Note
-- Bits declared after a Huffman block's last value are still accepted. The
-  reference's slow decoder refuses them and its fast one reads them.
+- Bits declared after a Huffman block's last value are still not read, and
+  the block is returned with every value it was asked for. The reference's
+  slow decoder refuses such a block. Its fast one, which x86-64 and macOS
+  builds use for a block of more than 128 bits, reads it when a few tens of
+  bits are left over and refuses it when there are more. Tests now hold this
+  in place against both decoders' verdicts.
+- The HTJ2K result, exact or refused, is measured for files OpenEXR 3.4 and
+  3.5 wrote. go-jpeg2000 before 1.6.0 reads some JPEG 2000 features that
+  OpenEXR's writer does not use as wrong samples with no error. A file from
+  another writer that uses one is not caught here.
 - B44 and B44A still refuse a channel with ySampling above 1, which the
   reference reads.
 

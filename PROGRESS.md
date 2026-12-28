@@ -5,8 +5,9 @@
 ### Date: December 27, 2026
 
 Branch: `gh-8-followup`, created from fa29f8c, which is d8474b8 (v1.4.39) plus
-the four `exrcheck` commits. Open: not merged, not pushed, no release. It
-collects five topic branches, each in its own worktree under `.worktrees/`:
+the four `exrcheck` commits. Open: pushed and in draft pull request 10 for CI,
+to be released as 1.4.40 when CI passes. It collects five topic branches, each
+in its own worktree under `.worktrees/`:
 `followup-exrcheck`, `followup-fixtures` and `followup-huffman` from d8474b8,
 `followup-piz-ysampling` from 1f92f84 and `followup-htj2k` from fa29f8c. Their
 commits were cherry-picked here, `exrcheck` first, then the fixtures, PIZ,
@@ -153,17 +154,39 @@ more than 128 bits, the slow one everywhere else.
       the width of its lookup table, so it was not copied.
 - [x] A run count of 0 stays a no-op, as in `hufDecode`, and is pinned.
 
+Decided on December 27:
+
+- [x] **Bits declared after the last value are still not read.** `hufDecode`
+      refuses them. `fasthuf_decode` stops at the last value, so on x86-64 and
+      macOS the reference reads a block whose writer counted its padding, with
+      the right output, and rule 3 of docs/CONFORMANCE.md says such a block is
+      read. `compression/huffman_trailing_bits_test.go` now holds that in
+      place: 26 vectors with both reference decoders' verdicts, checked by
+      `scripts/hufref` at v3.4.0 and v3.5.5 (117 blocks in all), and a
+      mutation that refuses the leftover, which only the new tests kill.
+      The decoder reads more than any reference build does here: a leftover in
+      a block of 128 bits or fewer, one of 160 bits, and bits declared with no
+      values wanted. Nothing separates those from what the fast decoder reads
+      but how its 64-bit words happen to load. They are the first thing to
+      tighten if this is ever made stricter.
+      The stricter reading stays written and tested as 5041269 on
+      `followup-huffman`. Keep that branch when the others are removed. It
+      reorders the decode loop, so it wants the benchmark that
+      `DecodeIntoWithBits` does not have before it goes in.
+- [x] **`compression.ErrHTJ2KUnsupported` stays as it is**: exported, a
+      sentinel, under that name. `ErrDwaUnsupported` is its neighbor for the
+      same kind of refusal. When go.mod moves to go-jpeg2000 1.6.0, that
+      module's `ErrUnsupportedFeature` gets wrapped in it; the header of
+      `compression/htj2k_tileparts.go` has the steps.
+- [x] **It comes out as 1.4.40.**
+
 Waiting for Joshua:
 
-- **Bits declared after the last value.** `hufDecode` refuses them.
-  `fasthuf_decode` stops at the last value, so on x86-64 and macOS the
-  reference reads a block whose writer counted its padding, with the right
-  output. Rule 3 of docs/CONFORMANCE.md says such a block is read, and this
-  branch still reads it, as 1.4.39 did. The stricter reading is written and
-  tested: 5041269 on `followup-huffman`, with 24 vectors and a mutation. It is
-  not on this branch. Nothing pins the lenient behavior yet.
-- **Whether to bring it out as 1.4.40**, and the wording about files written by
-  v1.4.16 to v1.4.39.
+- `CHANGELOG.md` opens by saying the project adheres to Semantic Versioning.
+  The rule in use is that an additive release stays a patch, and 1.4.40 adds an
+  exported name in one. The sentence wants his wording or removal.
+- The README's first line says "every compression codec". The feature list and
+  the status section now say "through OpenEXR 3.4"; the opening line is his.
 
 Measured gaps, recorded rather than omitted:
 
@@ -185,10 +208,17 @@ Measured gaps, recorded rather than omitted:
   reference reads, and accept a chunk longer than its samples, which it
   refuses.
 - `exrcheck` does not decode PXR24, B44, DWA or HTJ2K chunks, so damage inside
-  one passes, and it does not look inside multi-part or deep parts. LJ2K and
-  ZSTD (compressions 12 and 13 in OpenEXR 3.5) are not known to this library.
+  one passes, and it does not look inside multi-part or deep parts.
+- LJ2K and ZSTD (compressions 12 and 13 in OpenEXR 3.5) are not known to this
+  library. `exrmetrics` 3.5.5 writes both. Reading the ZSTD file returns
+  "compression not yet implemented: unknown". Reading the LJ2K file returns
+  `ErrInvalidChunkSize`, which calls a valid file damaged.
 - An undivided HTJ2K codestream that uses PPM or PPT would be decoded with its
-  packed packet headers ignored. No reference writer produces one.
+  packed packet headers ignored. No reference writer produces one. It is one
+  of a family: go-jpeg2000 before 1.6.0 reads several features OpenEXR's
+  writer does not use as wrong samples with no error, and 1.6.0 refuses them
+  by name. They are not guarded one at a time here; the README says where the
+  HTJ2K guarantee stops.
 - Reading the reference's UINT HTJ2K files needs a 32-bit integer decode in
   go-jpeg2000, which is work in that repository.
 - DWA is held to the reference on a 32x32 crop, and the deep fixture on sample
