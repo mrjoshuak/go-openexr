@@ -151,18 +151,21 @@ func TestReadTiledFile(t *testing.T) {
 	requireReferenceSamples(t, "tiled.exr", 0, dw, native)
 }
 
-// TestReadFlowersFile covers the one file in the corpus with subsampled
-// chroma: Flowers.exr is B44 with Y at full resolution and RY/BY at ySampling 2.
+// TestReadFlowersFile covers Flowers.exr, which is B44 with Y at full
+// resolution and RY/BY at ySampling 2.
 //
 // Such a channel appears on only every second scanline of a chunk, so the chunk
-// is not "one row per channel per scanline" the way the rest of this library
-// assumes. Reading it as if it were shifts every channel's bytes and leaves the
-// tail of each chunk zeroed. This test used to assert only that ReadPixels
-// returned no error, which it did — while returning that silently wrong image.
+// is not "one row per channel per scanline" the way the B44 codec here assumes.
+// Reading it as if it were shifts every channel's bytes and leaves the tail of
+// each chunk zeroed. This test used to assert only that ReadPixels returned no
+// error, which it did, while returning that silently wrong image.
 //
-// Until the layout is implemented, the honest answer is a refusal, and this
-// test pins it. The reference implementation refuses too: oiiotool reports
+// Until B44 lays those rows out, the honest answer is a refusal, and this test
+// pins it. The reference implementation does read this file (exrmetrics
+// rewrites it). OpenImageIO does not: oiiotool reports
 // `Subsampled channels are not supported (channel "BY" has sampling 2,2)`.
+// The other codecs read subsampled channels here; conformance_subsampled_test.go
+// holds PIZ to the reference's files.
 func TestReadFlowersFile(t *testing.T) {
 	f, cleanup := openTestFile(t, "Flowers.exr")
 	defer cleanup()

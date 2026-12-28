@@ -1199,9 +1199,9 @@ else
 		# buildScanlineData packed the full width for every channel, which made
 		# the chunk longer than the format says and put every channel after a
 		# subsampled one at the wrong offset. YSampling above 1 removes whole
-		# rows, which this library's chunk layout cannot express;
-		# NewMultiPartWriter refuses it, as ScanlineWriter does, and the guard
-		# is checked below.
+		# rows. ScanlineWriter lays those out (the subsampled section further
+		# down holds it to libOpenEXR); the multi-part writer does not, so
+		# NewMultiPartWriter refuses it, and the guard is checked below.
 		#
 		# The oracle is scripts/exrpartdump rather than oiiotool: oiiotool
 		# cannot read subsampled channels at all — it refuses the file with
@@ -2385,9 +2385,12 @@ else
 			fi
 		fi
 
-		# The codecs that cannot carry a vertically subsampled channel must
-		# refuse rather than write something. b44, dwa and htj2k all do; what
-		# matters is that the refusal is an error and not a panic.
+		# A codec that cannot carry a vertically subsampled channel must
+		# refuse rather than write something. b44 is one, and htj2k refuses any
+		# subsampling; what matters is that the refusal is an error and not a
+		# panic. (dwa does carry them: Flowers.exr rewritten here as DWAA reads
+		# back through libOpenEXR as close to the source as libOpenEXR's own
+		# DWAA does. It is not in the matrix above because it is lossy.)
 		if out=$("$WORK/subsampgen" "$SSDIR" "b44" 2 2 2>&1); then
 			note "subsampled b44 2x2 was accepted; the reference supports it, so this is now gatable"
 		elif printf '%s' "$out" | grep -qi panic; then

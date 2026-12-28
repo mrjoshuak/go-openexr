@@ -195,9 +195,10 @@ func TestReadReferenceFiles(t *testing.T) {
 
 	// The files with no hash, and why.
 	others := map[string]func(*testing.T, string, *File){
-		// The reference decodes these two (exrmetrics rewrites them), but
-		// oiiotool does not take subsampled channels, and neither does this
-		// library. It has to say so.
+		// Both are B44 with chroma at ySampling 2. The reference decodes them
+		// (exrmetrics rewrites them), but oiiotool does not take subsampled
+		// channels, so there is no hash, and the B44 codec here does not lay
+		// such rows out. It has to say so.
 		"Flowers.exr":  requireSubsampledRefusal,
 		"comp_b44.exr": requireSubsampledRefusal,
 		// Lossy.

@@ -17,13 +17,16 @@ var (
 	ErrNoFrameBuffer      = errors.New("exr: no frame buffer set")
 	ErrScanlineOutOfRange = errors.New("exr: scanline out of range")
 
-	// ErrSubsampledChannels reports a channel with ySampling > 1. Such a
-	// channel occupies only every n-th scanline of a chunk, which changes the
-	// chunk's whole interleave layout; this library lays every chunk out as one
-	// row per channel per scanline, so it cannot place those rows. Decoding
-	// anyway would misattribute one channel's bytes to another and leave the
-	// tail of the chunk zeroed, which is why this is an error and not a
-	// best-effort read. (OpenImageIO refuses these files outright.)
+	// ErrSubsampledChannels reports a channel with ySampling > 1 in a place
+	// that cannot lay its rows out. Such a channel has a row only on every
+	// n-th scanline, so a chunk holds fewer of its rows than it has scanlines.
+	// The scanline reader and writer place those rows for uncompressed, RLE,
+	// ZIPS, ZIP, PIZ, PXR24 and DWA data. B44 and B44A build their blocks as
+	// one row per channel per scanline and return this error, and so does the
+	// multi-part writer for any codec. Going ahead anyway would give one
+	// channel's bytes to another, which is why this is an error and not a
+	// best-effort read. The reference implementation reads these files.
+	// OpenImageIO refuses them.
 	ErrSubsampledChannels = errors.New("exr: subsampled channels (ySampling > 1) are not supported")
 )
 
