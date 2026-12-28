@@ -15,7 +15,8 @@
 # combination, since they must all decode to identical pixels. The script
 # verifies that before writing the golden.
 #
-# Requires: oiiotool (brew install openimageio).
+# Requires: oiiotool (brew install openimageio), and exrmaketiled and exrmetrics
+# (brew install openexr) for the tiled files with levels.
 # Run from the repository root.
 
 set -euo pipefail
@@ -26,6 +27,10 @@ mkdir -p "$OUT"
 
 if ! command -v oiiotool >/dev/null 2>&1; then
 	echo "oiiotool not found; install OpenImageIO to regenerate the corpus" >&2
+	exit 1
+fi
+if ! command -v exrmaketiled >/dev/null 2>&1 || ! command -v exrmetrics >/dev/null 2>&1; then
+	echo "exrmaketiled or exrmetrics not found; install OpenEXR to regenerate the corpus" >&2
 	exit 1
 fi
 
@@ -307,6 +312,54 @@ emit_long_codes() {
 
 echo "generating the long-code fixture (PIZ codes past one refill)"
 emit_long_codes longcodes_half_piz
+
+# Tiled files with more than one level, in both rounding modes.
+#
+# An odd level is halved up or down as the header's rounding mode says, so a
+# tool that assumes one mode has the size of every later level wrong in the
+# other. 35x27 is odd in both axes and halves to odd sizes again, and 16x16
+# tiles leave a partial tile at the right and bottom of the first two levels.
+# The last levels are a few pixels, which no codec shrinks, so each file holds
+# chunks stored raw as well as coded ones.
+#
+# There is no golden: these hold cmd/exrcheck, which reports on chunks and not
+# on pixels. The control is that the reference decodes every level: an
+# uncompressed rewrite of the ZIP file and one of the PIZ file must be the same
+# bytes. (oiiotool --hash cannot do this part: it reads only the first level.)
+emit_levels() {
+	local name=$1 mode=$2 rounding=$3
+	local scratch c none_size this_size
+	scratch=$(mktemp -d)
+
+	oiiotool --pattern "$MIXED_RGB" 35x27 3 -d half --compression none -o "$scratch/src.exr"
+	for c in none zip piz; do
+		exrmaketiled "$mode" "$rounding" -t 16 16 -z "$c" "$scratch/src.exr" "$scratch/$c.exr"
+		exrmetrics --convert -z none "$scratch/$c.exr" -o "$scratch/$c.plain.exr" >/dev/null
+	done
+
+	none_size=$(wc -c <"$scratch/none.exr")
+	for c in zip piz; do
+		if ! cmp -s "$scratch/none.plain.exr" "$scratch/$c.plain.exr"; then
+			echo "FATAL: the reference decodes ${name}_$c.exr differently from its" \
+				"uncompressed twin; the oracle is not usable." >&2
+			exit 1
+		fi
+		this_size=$(wc -c <"$scratch/$c.exr")
+		if [ "$this_size" -ge "$none_size" ]; then
+			echo "FATAL: ${name}_$c.exr ($this_size b) did not shrink below uncompressed" \
+				"($none_size b); the chunks were stored raw and $c would never run." >&2
+			exit 1
+		fi
+		cp "$scratch/$c.exr" "$OUT/${name}_$c.exr"
+	done
+	echo "  $name (35x27 half, 16x16 tiles, $mode $rounding)"
+}
+
+echo "generating tiled fixtures with levels (both rounding modes)"
+emit_levels tiled_mip_down -m -d
+emit_levels tiled_mip_up -m -u
+emit_levels tiled_rip_down -r -d
+emit_levels tiled_rip_up -r -u
 
 echo "done: $OUT"
 du -sh "$OUT"
