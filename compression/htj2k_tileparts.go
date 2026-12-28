@@ -3,22 +3,22 @@ package compression
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
+	"fmt"
 )
 
-// ErrHTJ2KTileParts reports an HTJ2K chunk whose codestream divides a tile
-// into several tile-parts. The chunk is valid, and OpenEXR 3.5 writes its
-// files this way, one tile-part per resolution. It is not corruption: another
-// reader will decode the file.
+// This file refuses HTJ2K chunks whose codestream divides a tile into several
+// tile-parts. They are valid, and OpenEXR 3.5 writes its files this way, one
+// tile-part per resolution.
 //
-// This error is temporary. go-jpeg2000 before 1.6.0 decodes only the first
-// tile-part of each tile and reports success, so the chunk would come back as
-// a blurred image of the right size. When go.mod moves to go-jpeg2000 1.6.0 or
-// later, the check that returns this error is to be removed, and nothing will
-// return it.
-var ErrHTJ2KTileParts = errors.New("compression: this HTJ2K data is valid but divides a tile into " +
-	"tile-parts, as OpenEXR 3.5 writes it, and this version of go-openexr cannot decode that yet; " +
-	"rewrite the file with another compression, such as ZIP, to read it")
+// It is temporary. go-jpeg2000 before 1.6.0 decodes only the first tile-part
+// of each tile and reports success, so the chunk would come back as a blurred
+// image of the right size. When go.mod moves to go-jpeg2000 1.6.0 or later,
+// remove htj2kCheckPixels, htj2kCheckPackets, htj2kCheckTileParts and
+// j2kOnlyEmptyPackets, and do what htj2k_tileparts_test.go says with the tests
+// and fixtures. ErrHTJ2KUnsupported and the marker helpers have other users.
+
+var errHTJ2KTileParts = fmt.Errorf("%w: it divides a tile into tile-parts, as OpenEXR 3.5 writes it; "+
+	"rewrite the file with another compression, such as ZIP, to read it", ErrHTJ2KUnsupported)
 
 // JPEG 2000 markers the tile-part walk needs (ISO/IEC 15444-1 Table A.2).
 const (
@@ -31,24 +31,19 @@ const (
 
 var j2kEOC = []byte{0xFF, 0xD9}
 
-// htj2kCheckPixels returns ErrHTJ2KTileParts if decoding the codestream to
+// htj2kCheckPixels returns errHTJ2KTileParts if decoding the codestream to
 // samples would lose data that lies outside a tile's first tile-part.
 //
 // Later tile-parts that hold only empty packets lose nothing when skipped, and
 // are let through: that is how OpenEXR 3.5 writes a chunk of constant color, a
 // black frame for example, and it decodes exactly.
-//
-// Remove this, and its callers' use of it, with go-jpeg2000 1.6.0: see
-// ErrHTJ2KTileParts.
 func htj2kCheckPixels(codestream []byte) error {
 	return htj2kCheckTileParts(codestream, true)
 }
 
-// htj2kCheckPackets returns ErrHTJ2KTileParts if any tile is divided. Packet
+// htj2kCheckPackets returns errHTJ2KTileParts if any tile is divided. Packet
 // indexing starts each tile-part again from the tile's first packet, so it
 // gives packets the wrong addresses even where the later ones are empty.
-//
-// Remove this together with htj2kCheckPixels.
 func htj2kCheckPackets(codestream []byte) error {
 	return htj2kCheckTileParts(codestream, false)
 }
@@ -92,7 +87,7 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 		// TNsot may be zero, "not given", so a division also shows as a
 		// TPsot past the first.
 		if !allowEmpty && (part > 0 || count > 1) {
-			return ErrHTJ2KTileParts
+			return errHTJ2KTileParts
 		}
 		if part == 0 {
 			declared += count
@@ -100,14 +95,14 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 			// The decoder keeps the first tile-part it meets, so only parts
 			// that follow it in order can be skipped safely.
 			if tile != prevTile || part != prevPart+1 {
-				return ErrHTJ2KTileParts
+				return errHTJ2KTileParts
 			}
 			sod, ok := j2kFindMarker(cs[:end], pos+j2kSOTSize, j2kSOD)
 			if !ok {
 				return ErrHTJ2KCorrupted
 			}
 			if !j2kOnlyEmptyPackets(cs[sod+2 : end]) {
-				return ErrHTJ2KTileParts
+				return errHTJ2KTileParts
 			}
 		}
 		seen++

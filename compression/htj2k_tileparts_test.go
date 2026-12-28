@@ -2,7 +2,7 @@ package compression_test
 
 // These tests, like the guard they hold, exist because go-jpeg2000 before
 // 1.6.0 decodes only the first tile-part of a tile. When go.mod moves to
-// 1.6.0: delete the guard (htj2k_tileparts.go and its callers' use of it), this
+// 1.6.0: delete the guard (see the note at the top of htj2k_tileparts.go), this
 // file and exr/htj2k_tileparts_test.go, and add grad_half_htj2k256 and
 // grad_half_htj2k32 to the pixel comparison in exr/conformance_test.go against
 // grad_half.golden.
@@ -187,11 +187,11 @@ func TestHTJ2KTilePartsAreRefused(t *testing.T) {
 			uncounted[p.sot+11] = 0
 		}
 		for _, e := range decodeEntryPoints {
-			if err := e.call(c.with(c.cs), c); !errors.Is(err, compression.ErrHTJ2KTileParts) {
-				t.Errorf("%s: %s returned %v, want ErrHTJ2KTileParts", c.name, e.name, err)
+			if err := e.call(c.with(c.cs), c); !errors.Is(err, compression.ErrHTJ2KUnsupported) {
+				t.Errorf("%s: %s returned %v, want ErrHTJ2KUnsupported", c.name, e.name, err)
 			}
-			if err := e.call(c.with(uncounted), c); !errors.Is(err, compression.ErrHTJ2KTileParts) {
-				t.Errorf("%s with TNsot 0: %s returned %v, want ErrHTJ2KTileParts", c.name, e.name, err)
+			if err := e.call(c.with(uncounted), c); !errors.Is(err, compression.ErrHTJ2KUnsupported) {
+				t.Errorf("%s with TNsot 0: %s returned %v, want ErrHTJ2KUnsupported", c.name, e.name, err)
 			}
 		}
 	}

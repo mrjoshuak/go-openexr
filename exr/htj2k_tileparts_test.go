@@ -1,8 +1,8 @@
 package exr
 
 // Temporary, for as long as go-jpeg2000 is older than 1.6.0. See
-// compression.ErrHTJ2KTileParts, and compression/htj2k_tileparts_test.go for
-// what to do with the guard, these tests and the fixtures when it is updated.
+// compression/htj2k_tileparts.go for why, and its test for what to do with the
+// guard, these tests and the fixtures when it is updated.
 
 import (
 	"bytes"
@@ -43,8 +43,8 @@ func TestHTJ2KTilePartsReadIsAnError(t *testing.T) {
 			r.SetFrameBuffer(fb)
 
 			err = r.ReadPixels(int(dw.Min.Y), int(dw.Max.Y))
-			if !errors.Is(err, compression.ErrHTJ2KTileParts) {
-				t.Errorf("%s, %d workers: ReadPixels returned %v, want ErrHTJ2KTileParts", name, workers, err)
+			if !errors.Is(err, compression.ErrHTJ2KUnsupported) {
+				t.Errorf("%s, %d workers: ReadPixels returned %v, want ErrHTJ2KUnsupported", name, workers, err)
 			}
 			if len(buffers) != 4 {
 				t.Fatalf("%s: %d channel buffers, want 4", name, len(buffers))
@@ -56,8 +56,8 @@ func TestHTJ2KTilePartsReadIsAnError(t *testing.T) {
 				}
 			}
 
-			if _, err := f.ReadRegion(0, dw); !errors.Is(err, compression.ErrHTJ2KTileParts) {
-				t.Errorf("%s: ReadRegion returned %v, want ErrHTJ2KTileParts", name, err)
+			if _, err := f.ReadRegion(0, dw); !errors.Is(err, compression.ErrHTJ2KUnsupported) {
+				t.Errorf("%s: ReadRegion returned %v, want ErrHTJ2KUnsupported", name, err)
 			}
 		}
 	}

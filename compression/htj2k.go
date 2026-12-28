@@ -19,6 +19,12 @@ var (
 	ErrHTJ2KCorrupted    = errors.New("compression: corrupted HTJ2K data")
 	ErrHTJ2KInvalidMagic = errors.New("compression: invalid HTJ2K magic number")
 	ErrHTJ2KChannelMap   = errors.New("compression: invalid HTJ2K channel map")
+
+	// ErrHTJ2KUnsupported reports HTJ2K data that is valid, and that the
+	// OpenEXR reference implementation reads, but that this package cannot
+	// decode. It is not corruption: another reader will decode the file. The
+	// error that wraps it says what the data holds.
+	ErrHTJ2KUnsupported = errors.New("compression: valid HTJ2K data that this version of go-openexr cannot decode")
 )
 
 // HTJ2K chunk header constants
@@ -296,12 +302,10 @@ func htj2kLineLayout(channels []HTJ2KChannelInfo) (offsets []int, bytesPerLine i
 	return offsets, bytesPerLine
 }
 
-// htj2kValidateChannels rejects the channel configurations this codec cannot
-// represent, rather than encoding them wrongly.
-func htj2kValidateChannels(channels []HTJ2KChannelInfo, width int) error {
-	if len(channels) == 0 {
-		return errors.New("htj2k: no channels specified")
-	}
+// htj2kCheckChannelMix rejects the channel lists the format allows and this
+// codec cannot carry, in either direction. A decoder wraps the result with
+// ErrHTJ2KUnsupported.
+func htj2kCheckChannelMix(channels []HTJ2KChannelInfo) error {
 	for _, ch := range channels {
 		if ch.XSampling != 1 || ch.YSampling != 1 {
 			// The reference switches OpenJPH to planar mode for subsampled
@@ -310,6 +314,19 @@ func htj2kValidateChannels(channels []HTJ2KChannelInfo, width int) error {
 			return fmt.Errorf("htj2k: channel %q is subsampled (%dx%d); only 1x1 sampling is supported",
 				ch.Name, ch.XSampling, ch.YSampling)
 		}
+	}
+	if allHalf, anyHalf := htj2kAllHalf(channels); anyHalf && !allHalf {
+		return errors.New("htj2k: mixed HALF and 32-bit channels not supported")
+	}
+	return nil
+}
+
+// htj2kValidateChannels rejects channels that do not describe one chunk.
+func htj2kValidateChannels(channels []HTJ2KChannelInfo, width int) error {
+	if len(channels) == 0 {
+		return errors.New("htj2k: no channels specified")
+	}
+	for _, ch := range channels {
 		if ch.Width != width {
 			return fmt.Errorf("htj2k: channel %q is %d wide, but channel %q is %d wide",
 				ch.Name, ch.Width, channels[0].Name, width)
@@ -405,6 +422,9 @@ func HTJ2KCompress(src []byte, numLines int, channels []HTJ2KChannelInfo, blockW
 func htj2kCompress(src []byte, numLines int, channels []HTJ2KChannelInfo,
 	blockWidth int, enc *HTJ2KEncodeOptions) ([]byte, error) {
 	width, height := channels[0].Width, numLines
+	if err := htj2kCheckChannelMix(channels); err != nil {
+		return nil, err
+	}
 	if err := htj2kValidateChannels(channels, width); err != nil {
 		return nil, err
 	}
@@ -423,10 +443,7 @@ func htj2kCompress(src []byte, numLines int, channels []HTJ2KChannelInfo,
 	// colour transform decorrelates them.
 	channelMap, _ := makeChannelMap(channels)
 
-	allHalf, anyHalf := htj2kAllHalf(channels)
-	if anyHalf && !allHalf {
-		return nil, errors.New("htj2k: mixed HALF and 32-bit channels not supported")
-	}
+	allHalf, _ := htj2kAllHalf(channels)
 
 	n := len(channels)
 	var codestreamBuf bytes.Buffer
@@ -505,16 +522,16 @@ func HTJ2KDecompress(src []byte, expectedSize int, channels []HTJ2KChannelInfo) 
 	}
 
 	width := channels[0].Width
+	if err := htj2kCheckChannelMix(channels); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHTJ2KUnsupported, err)
+	}
 	if err := htj2kValidateChannels(channels, width); err != nil {
 		return nil, err
 	}
 	offsets, bytesPerLine := htj2kLineLayout(channels)
 	codestream := src[headerSize:]
 
-	allHalf, anyHalf := htj2kAllHalf(channels)
-	if anyHalf && !allHalf {
-		return nil, errors.New("htj2k: mixed HALF and 32-bit channels not supported")
-	}
+	allHalf, _ := htj2kAllHalf(channels)
 	if err := htj2kCheckPixels(codestream); err != nil {
 		return nil, err
 	}

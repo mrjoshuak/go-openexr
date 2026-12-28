@@ -105,13 +105,13 @@ func HTJ2KDecompressPartial(src []byte, channels []HTJ2KChannelInfo, opts *HTJ2K
 	}
 
 	fullWidth := channels[0].Width
+	if err := htj2kCheckChannelMix(channels); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHTJ2KUnsupported, err)
+	}
 	if err := htj2kValidateChannels(channels, fullWidth); err != nil {
 		return nil, err
 	}
-	allHalf, anyHalf := htj2kAllHalf(channels)
-	if anyHalf && !allHalf {
-		return nil, errors.New("htj2k: mixed HALF and 32-bit channels not supported")
-	}
+	allHalf, _ := htj2kAllHalf(channels)
 
 	codestream := src[headerSize:]
 	if err := htj2kCheckPixels(codestream); err != nil {

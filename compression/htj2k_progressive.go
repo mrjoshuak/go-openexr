@@ -13,8 +13,8 @@ import (
 // such as packet extraction or progressive decoding.
 //
 // The codestream is returned as the file holds it, whether or not this package
-// can decode it. See ErrHTJ2KTileParts before handing it to go-jpeg2000
-// directly.
+// can decode it. go-jpeg2000 may misread, without an error, a codestream that
+// the other functions here refuse with ErrHTJ2KUnsupported.
 func HTJ2KExtractCodestream(src []byte) (codestream []byte, channelMap []uint16, err error) {
 	if len(src) < htj2kHeaderSize {
 		return nil, nil, ErrHTJ2KCorrupted
