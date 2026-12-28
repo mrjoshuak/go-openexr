@@ -387,8 +387,12 @@ func (r *TiledReader) decompressTilePIZ(data []byte, tileWidth, tileHeight int) 
 		return nil, err
 	}
 
-	// Rearrange from channel-contiguous to per-scanline.
-	return pizChannelContiguousToScanline(channelData, sortedChannels, tileWidth, tileHeight), nil
+	// Rearrange from channel-contiguous to per-scanline. Every channel has a
+	// row on every row of a tile, since the format allows no subsampling in a
+	// tiled image, so the row the tile starts on is of no account here. A file
+	// that breaks that rule decodes to a size its channel list does not call
+	// for, which the rearrangement refuses.
+	return pizChannelContiguousToScanline(channelData, sortedChannels, tileWidth, 0, tileHeight)
 }
 
 // decompressTilePXR24 decompresses PXR24-compressed tile data.
@@ -834,8 +838,13 @@ func (w *TiledWriter) compressTilePIZ(data []byte, tileWidth, tileHeight int) ([
 		}
 	}
 
-	// Rearrange from per-scanline to channel-contiguous.
-	channelData := pizScanlineToChannelContiguous(data, sortedChannels, tileWidth, tileHeight)
+	// Rearrange from per-scanline to channel-contiguous. As on the read side,
+	// a tile has every channel on every row (Header.Validate refuses a tiled
+	// header with a subsampled channel), so the starting row is not needed.
+	channelData, err := pizScanlineToChannelContiguous(data, sortedChannels, tileWidth, 0, tileHeight)
+	if err != nil {
+		return nil, err
+	}
 
 	// Compress with channel-aware wavelet.
 	return compression.PIZCompressBytesChannels(channelData, pizChannels)

@@ -603,9 +603,23 @@ func compressChunkData(data []byte, minX, minY, width, height int, cl *ChannelLi
 			// with length 128". The scanline path has always computed this
 			// per channel; this one did not.
 			chWidth := (width + int(ch.XSampling) - 1) / int(ch.XSampling)
-			pizChs[i] = compression.PIZChannel{Size: size, NX: chWidth, NY: height}
+			// And the channel's own rows, not the chunk's: a channel with
+			// ySampling above 1 has a row only where y is a multiple of it.
+			// NewMultiPartWriter refuses such a channel in a scanline part
+			// and Validate refuses it in a tiled one, so every channel that
+			// gets here has all the rows. The count is taken per channel all
+			// the same, as the scanline writer takes it, so that this cannot
+			// be the place that goes wrong when that refusal is lifted.
+			pizChs[i] = compression.PIZChannel{
+				Size: size,
+				NX:   chWidth,
+				NY:   sampledRows(minY, minY+height-1, int(ch.YSampling)),
+			}
 		}
-		channelData := pizScanlineToChannelContiguous(data, sortedChs, width, height)
+		channelData, err := pizScanlineToChannelContiguous(data, sortedChs, width, minY, height)
+		if err != nil {
+			return nil, err
+		}
 		return compression.PIZCompressBytesChannels(channelData, pizChs)
 
 	case CompressionPXR24:

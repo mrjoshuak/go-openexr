@@ -1615,8 +1615,8 @@
         {
           "file": "exr/multipart.go",
           "count": 1,
-          "old": "\t\t\tchWidth := (width + int(ch.XSampling) - 1) / int(ch.XSampling)\n\t\t\tpizChs[i] = compression.PIZChannel{Size: size, NX: chWidth, NY: height}",
-          "new": "\t\t\tpizChs[i] = compression.PIZChannel{Size: size, NX: width, NY: height}"
+          "old": "\t\t\tchWidth := (width + int(ch.XSampling) - 1) / int(ch.XSampling)\n\t\t\t// And the channel's own rows, not the chunk's",
+          "new": "\t\t\tchWidth := width\n\t\t\t// And the channel's own rows, not the chunk's"
         }
       ],
       "existing_tests": [

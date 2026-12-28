@@ -880,54 +880,78 @@ func (r *ScanlineReader) decompressPIZ(data []byte, startY, numLines int) ([]byt
 	}
 
 	// Rearrange from channel-contiguous to per-scanline interleaved.
-	return pizChannelContiguousToScanline(channelData, sortedChannels, width, numLines), nil
+	return pizChannelContiguousToScanline(channelData, sortedChannels, width, startY, numLines)
+}
+
+// pizChannelRows says where one channel's rows are in a PIZ chunk.
+type pizChannelRows struct {
+	bytesPerRow int
+	ySampling   int
+	// offset is where the channel's next row is in the channel-contiguous
+	// form. It starts at the channel's first row and moves on as rows are
+	// copied.
+	offset int
+}
+
+// pizChunkLayout works out, for a chunk of numLines scanlines whose first is
+// image row startY, where each channel's rows begin in the channel-contiguous
+// form and how many bytes the chunk's samples take in all.
+//
+// The chunk's first row matters because a channel with ySampling above 1 has a
+// row only where y is a multiple of it. Such a channel has fewer rows in the
+// chunk than the chunk has scanlines, and how many depends on where the chunk
+// starts.
+func pizChunkLayout(channels []Channel, width, startY, numLines int) ([]pizChannelRows, int) {
+	rows := make([]pizChannelRows, len(channels))
+	total := 0
+	for i, ch := range channels {
+		chWidth := (width + int(ch.XSampling) - 1) / int(ch.XSampling)
+		bytesPerRow := chWidth * ch.Type.Size()
+		rows[i] = pizChannelRows{
+			bytesPerRow: bytesPerRow,
+			ySampling:   int(ch.YSampling),
+			offset:      total,
+		}
+		total += bytesPerRow * sampledRows(startY, startY+numLines-1, int(ch.YSampling))
+	}
+	return rows, total
 }
 
 // pizChannelContiguousToScanline rearranges PIZ channel-contiguous byte data
 // to per-scanline interleaved format. In channel-contiguous format, all data
 // for channel 0 (all lines) comes first, then channel 1, etc. In per-scanline
-// format, each scanline has: [chan0 bytes] [chan1 bytes] [chan2 bytes].
-func pizChannelContiguousToScanline(data []byte, channels []Channel, width, numLines int) []byte {
-	// Calculate total size and per-channel layout.
-	type chanLayout struct {
-		bytesPerLine int
-		totalBytes   int
-		srcOffset    int // offset into channel-contiguous data
+// format, each scanline has: [chan0 bytes] [chan1 bytes] [chan2 bytes], and a
+// channel is in a scanline only if it has a row there (see storesRow).
+//
+// This used to give every channel a row on every scanline. With a ySampling
+// above 1 the data was then shorter than the size worked out for it, and the
+// function returned it as it stood, in channel order, for the caller to read
+// as scanlines: wrong samples for most of the image and no error. Data of any
+// size but the right one is an error now. It can only mean the caller's
+// account of the chunk and this one disagree, and there is no arrangement of
+// such bytes that is right.
+func pizChannelContiguousToScanline(data []byte, channels []Channel, width, startY, numLines int) ([]byte, error) {
+	rows, total := pizChunkLayout(channels, width, startY, numLines)
+	if len(data) != total {
+		return nil, fmt.Errorf("%w: PIZ chunk at row %d decoded to %d bytes and its channels hold %d",
+			ErrInvalidChunkSize, startY, len(data), total)
 	}
 
-	layouts := make([]chanLayout, len(channels))
-	srcOff := 0
-	totalSize := 0
-	for i, ch := range channels {
-		chWidth := (width + int(ch.XSampling) - 1) / int(ch.XSampling)
-		bytesPerLine := chWidth * ch.Type.Size()
-		total := bytesPerLine * numLines
-		layouts[i] = chanLayout{
-			bytesPerLine: bytesPerLine,
-			totalBytes:   total,
-			srcOffset:    srcOff,
-		}
-		srcOff += total
-		totalSize += total
-	}
-
-	if len(data) < totalSize {
-		// Data is shorter than expected; return as-is to avoid panic.
-		return data
-	}
-
-	result := make([]byte, totalSize)
+	result := make([]byte, total)
 	dstPos := 0
-	for line := 0; line < numLines; line++ {
-		for i := range layouts {
-			cl := &layouts[i]
-			srcPos := cl.srcOffset + line*cl.bytesPerLine
-			copy(result[dstPos:dstPos+cl.bytesPerLine], data[srcPos:srcPos+cl.bytesPerLine])
-			dstPos += cl.bytesPerLine
+	for y := startY; y < startY+numLines; y++ {
+		for i := range rows {
+			r := &rows[i]
+			if !storesRow(y, r.ySampling) {
+				continue
+			}
+			copy(result[dstPos:dstPos+r.bytesPerRow], data[r.offset:r.offset+r.bytesPerRow])
+			r.offset += r.bytesPerRow
+			dstPos += r.bytesPerRow
 		}
 	}
 
-	return result
+	return result, nil
 }
 
 // decompressPXR24 decompresses PXR24-compressed chunk data.
@@ -1463,7 +1487,10 @@ func (w *ScanlineWriter) compressPIZ(data []byte, startY, numLines int) ([]byte,
 	}
 
 	// Rearrange from per-scanline to channel-contiguous.
-	channelData := pizScanlineToChannelContiguous(data, sortedChannels, width, numLines)
+	channelData, err := pizScanlineToChannelContiguous(data, sortedChannels, width, startY, numLines)
+	if err != nil {
+		return nil, err
+	}
 
 	// Compress with channel-aware wavelet.
 	return compression.PIZCompressBytesChannels(channelData, pizChannels)
@@ -1471,46 +1498,31 @@ func (w *ScanlineWriter) compressPIZ(data []byte, startY, numLines int) ([]byte,
 
 // pizScanlineToChannelContiguous rearranges per-scanline interleaved byte data
 // to channel-contiguous format for PIZ compression. This is the inverse of
-// pizChannelContiguousToScanline.
-func pizScanlineToChannelContiguous(data []byte, channels []Channel, width, numLines int) []byte {
-	type chanLayout struct {
-		bytesPerLine int
-		totalBytes   int
-		dstOffset    int
+// pizChannelContiguousToScanline, and it made the same mistake in reverse:
+// with a ySampling above 1 it handed the scanlines on unrearranged, and the
+// file that came of it read back correctly here and wrongly everywhere else.
+func pizScanlineToChannelContiguous(data []byte, channels []Channel, width, startY, numLines int) ([]byte, error) {
+	rows, total := pizChunkLayout(channels, width, startY, numLines)
+	if len(data) != total {
+		return nil, fmt.Errorf("%w: PIZ chunk at row %d was given %d bytes and its channels hold %d",
+			ErrInvalidChunkSize, startY, len(data), total)
 	}
 
-	layouts := make([]chanLayout, len(channels))
-	dstOff := 0
-	totalSize := 0
-	for i, ch := range channels {
-		chWidth := (width + int(ch.XSampling) - 1) / int(ch.XSampling)
-		bytesPerLine := chWidth * ch.Type.Size()
-		total := bytesPerLine * numLines
-		layouts[i] = chanLayout{
-			bytesPerLine: bytesPerLine,
-			totalBytes:   total,
-			dstOffset:    dstOff,
-		}
-		dstOff += total
-		totalSize += total
-	}
-
-	if len(data) < totalSize {
-		return data
-	}
-
-	result := make([]byte, totalSize)
+	result := make([]byte, total)
 	srcPos := 0
-	for line := 0; line < numLines; line++ {
-		for i := range layouts {
-			cl := &layouts[i]
-			dstPos := cl.dstOffset + line*cl.bytesPerLine
-			copy(result[dstPos:dstPos+cl.bytesPerLine], data[srcPos:srcPos+cl.bytesPerLine])
-			srcPos += cl.bytesPerLine
+	for y := startY; y < startY+numLines; y++ {
+		for i := range rows {
+			r := &rows[i]
+			if !storesRow(y, r.ySampling) {
+				continue
+			}
+			copy(result[r.offset:r.offset+r.bytesPerRow], data[srcPos:srcPos+r.bytesPerRow])
+			r.offset += r.bytesPerRow
+			srcPos += r.bytesPerRow
 		}
 	}
 
-	return result
+	return result, nil
 }
 
 // compressPXR24 compresses chunk data using PXR24.
