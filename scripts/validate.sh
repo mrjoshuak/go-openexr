@@ -2361,7 +2361,9 @@ else
 					ss_fail=1
 					continue
 				fi
-				if ! "$PARTDUMP" "$exrfile" >"$SSDIR/ref.dump" 2>"$SSDIR/err2"; then
+				# A line at a time: libOpenEXR before 3.4.14 misplaces these
+				# rows when it reads a chunk whole. See below the loop.
+				if ! "$PARTDUMP" -lines "$exrfile" >"$SSDIR/ref.dump" 2>"$SSDIR/err2"; then
 					fail "subsampled $codec ${xs}x${ys}: the reference refused the file: $(head -1 "$SSDIR/err2")"
 					ss_fail=1
 					continue
@@ -2377,6 +2379,42 @@ else
 			fail "subsampled channels: nothing was compared"
 		elif [ "$ss_fail" -eq 0 ]; then
 			pass "subsampled channels: $ss_ran codec and sampling combinations agree with libOpenEXR sample for sample, at 2x1, 1x2, 2x2 and 2x3, and every chunk of every compressed file is smaller than its samples"
+		fi
+
+		# libOpenEXR read against itself, since the loop above reads a line at
+		# a time and that needs saying why.
+		#
+		# libOpenEXR 3.4.0 puts a subsampled channel's rows one line too early
+		# in the caller's buffer when a chunk of several scanlines starts
+		# between two of them and is read in one call (OpenEXRCore unpack.c,
+		# generic_unpack: the row's place is counted from the first line read,
+		# (y - uls) / y_samples). The source has that line from 3.3.0 to
+		# 3.4.13; 3.4.14 and 3.5.0 have cury / y_samples - fb_y / y_samples.
+		# Only a ySampling that does not divide the chunk height can do it, so
+		# 2x3 under zip, piz and pxr24 is where it shows. Measured against
+		# 3.4.0: 540 of the zip file's 3360 samples, and the same 540 of a zip
+		# file that 3.4.0's own exrmetrics wrote from the uncompressed one,
+		# which 3.5.5 reads exactly. Read a line at a time, 3.4.0 and 3.5.5
+		# both return what this library wrote, for every case above.
+		#
+		# So the whole-range read is not the oracle for this section. What it
+		# does is still run and reported. On a release that has the fix, a
+		# difference would be news, and fails.
+		if [ -f "$SSDIR/sub_zip_2x3.exr" ]; then
+			"$PARTDUMP" "$SSDIR/sub_zip_2x3.exr" 2>/dev/null | grep -v '^#' >"$SSDIR/whole.txt"
+			"$PARTDUMP" -lines "$SSDIR/sub_zip_2x3.exr" 2>/dev/null | grep -v '^#' >"$SSDIR/lines.txt"
+			ss_self=$(diff "$SSDIR/whole.txt" "$SSDIR/lines.txt" | grep -c '^<')
+			ss_all=$(wc -l <"$SSDIR/lines.txt" | tr -d ' ')
+			ss_ver=$(pkg-config --modversion OpenEXR 2>/dev/null)
+			if [ ! -s "$SSDIR/lines.txt" ] || [ ! -s "$SSDIR/whole.txt" ]; then
+				fail "subsampled channels: libOpenEXR read nothing from sub_zip_2x3.exr"
+			elif [ "$ss_self" -eq 0 ]; then
+				pass "subsampled channels: libOpenEXR $ss_ver reads zip 2x3 to the same $ss_all samples whole and a line at a time"
+			elif [ "$(printf '%s\n3.4.14\n' "$ss_ver" | sort -V | head -1)" != "3.4.14" ]; then
+				note "libOpenEXR $ss_ver reads $ss_self of $ss_all samples of zip 2x3 differently whole than a line at a time: before 3.4.14 its unpack.c misplaces these rows, and the cases above read a line at a time"
+			else
+				fail "subsampled channels: libOpenEXR $ss_ver reads $ss_self of $ss_all samples of zip 2x3 differently whole than a line at a time, in a release that has the fix for that"
+			fi
 		fi
 
 		# Signal: the comparison must reject a file whose samples are wrong, or

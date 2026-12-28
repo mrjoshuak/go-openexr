@@ -506,7 +506,11 @@ emit_subsampled() {
 	: >"$scratch/golden"
 	n=0
 	for part in "$@"; do
-		"$PARTDUMP" -part "$n" "$scratch/piz.exr" >"$scratch/ref$n.dump"
+		# -lines: libOpenEXR before 3.4.14 misplaces a subsampled channel's
+		# rows when it reads a whole chunk that starts between two of them
+		# (scripts/exrpartdump/exrpartdump.cpp). With the fix it is the same
+		# reading either way.
+		"$PARTDUMP" -part "$n" -lines "$scratch/piz.exr" >"$scratch/ref$n.dump"
 		if ! got=$(python3 scripts/subsampcmp.py "$scratch/ref$n.dump" "$scratch/pattern$n.dump"); then
 			echo "FATAL: part $n of $name.exr is not the pattern as the reference" \
 				"reads it: $got" >&2

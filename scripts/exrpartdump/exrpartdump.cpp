@@ -8,7 +8,19 @@
 // unusable as the oracle for a subsampled part, while libOpenEXR itself reads
 // them without complaint.
 //
-//   exrpartdump [-part N] file.exr
+//   exrpartdump [-part N] [-lines] file.exr
+//
+// -lines reads one scanline with each readPixels call, where the default is
+// one call for the whole data window. The two give the same samples, except
+// that libOpenEXR 3.4.0 puts a subsampled channel's rows one line too early in
+// the caller's buffer when a chunk of several scanlines starts between two of
+// them and is read whole (OpenEXRCore unpack.c, generic_unpack: it counts the
+// row's place from the first line read, (y - uls) / y_samples). The source has
+// that line from 3.3.0 to 3.4.13; 3.4.14 and 3.5.0 have
+// cury / y_samples - fb_y / y_samples in its place. It takes a ySampling that
+// does not divide the chunk's height, 3 for example. Read a line at a time,
+// the row asked for is the first line read, and it lands where it belongs in
+// 3.4.0 as in 3.5.5.
 //
 // Output is one line per sample:
 //
@@ -41,6 +53,8 @@ struct ChannelPlane
     int                w, h;
     std::vector<float> data;
 };
+
+bool byLine = false;
 
 template <class Reader>
 int dumpPart (Reader& in, const Imf::Header& h)
@@ -85,7 +99,11 @@ int dumpPart (Reader& in, const Imf::Header& h)
     }
 
     in.setFrameBuffer (fb);
-    in.readPixels (dw.min.y, dw.max.y);
+    if (byLine)
+        for (int y = dw.min.y; y <= dw.max.y; ++y)
+            in.readPixels (y, y);
+    else
+        in.readPixels (dw.min.y, dw.max.y);
 
     for (size_t c = 0; c < planes.size (); ++c)
     {
@@ -112,12 +130,17 @@ main (int argc, char** argv)
             part = atoi (argv[argi + 1]);
             argi += 2;
         }
+        else if (strcmp (argv[argi], "-lines") == 0)
+        {
+            byLine = true;
+            argi += 1;
+        }
         else
             break;
     }
     if (argi >= argc)
     {
-        fprintf (stderr, "usage: exrpartdump [-part N] file.exr\n");
+        fprintf (stderr, "usage: exrpartdump [-part N] [-lines] file.exr\n");
         return 2;
     }
 
