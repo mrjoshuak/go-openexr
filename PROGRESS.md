@@ -5,13 +5,16 @@
 ### Date: December 27, 2026
 
 Branch: `gh-8-followup`, created from fa29f8c, which is d8474b8 (v1.4.39) plus
-the four `exrcheck` commits. Open: pushed and in draft pull request 10 for CI,
-to be released as 1.4.40 when CI passes. It collects five topic branches, each
-in its own worktree under `.worktrees/`:
+the four `exrcheck` commits. Closed December 27: fast-forwarded into main at
+d24f9c5 through pull request 10 and tagged v1.4.40. CI passed on the pull
+request and again on main, 10 of 10 jobs each: both gates at 287 checks with
+none failed or skipped, and 96 mutations as declared. It collected five topic
+branches, each in its own worktree under `.worktrees/`:
 `followup-exrcheck`, `followup-fixtures` and `followup-huffman` from d8474b8,
 `followup-piz-ysampling` from 1f92f84 and `followup-htj2k` from fa29f8c. Their
 commits were cherry-picked here, `exrcheck` first, then the fixtures, PIZ,
-HTJ2K and Huffman; the topic branches are left in place until this one lands.
+HTJ2K and Huffman. The topic branches and their worktrees are still in place;
+`followup-huffman` is the one to keep.
 
 Working issue 8 left a list of things seen and not touched. Going through it
 found two defects that return wrong pixels with no error, both older than
