@@ -2802,17 +2802,17 @@
       }
     },
     {
-      "id": "rle-scanline-writer-passes-dropped",
-      "codec": "RLE",
-      "description": "Scanline RLE skips the byte reordering and the predictor in the writer only",
-      "spec": "ImfRleCompressor.cpp, as above. The reader is right, so every test that only reads a reference file passes; the test that writes one back and reads it again used to log a failure at that step and return.",
+      "id": "zip-scanline-writer-passes-dropped",
+      "codec": "ZIP",
+      "description": "Scanline ZIP and ZIPS skip the byte reordering and the predictor in the writer only",
+      "spec": "ImfZip.cpp, as in zip-tile-passes-dropped below. The reader is right, so every test that only reads a reference file passes; the test that writes one back and reads it again used to log a failure at that step and return. RLE would not show this: without the passes this image does not shrink, so the writer stores the chunk raw and the samples are right.",
       "symmetric": false,
       "edits": [
         {
           "file": "exr/scanline.go",
           "count": 1,
-          "old": "\tpredictor.DeconstructBytes(scratch, data)\n\n\treturn compression.RLECompress(scratch)",
-          "new": "\tcopy(scratch, data)\n\n\treturn compression.RLECompress(scratch)"
+          "old": "\tpredictor.DeconstructBytes(scratch, data)\n\n\t// zlib compress with configured level\n",
+          "new": "\tcopy(scratch, data)\n\n\t// zlib compress with configured level\n"
         }
       ],
       "added_tests": [
