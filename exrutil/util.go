@@ -254,7 +254,20 @@ type ValidationResult struct {
 	Errors   []string
 }
 
-// ValidateFile performs comprehensive validation of an EXR file.
+// ValidateFile checks that an EXR file opens and that its header is usable. It
+// does not decode any pixels.
+//
+// It reads the magic number, version, headers and chunk offset tables, by
+// opening the file. Then, for the first part only, it checks the header with
+// [exr.Header.Validate], and that there is a non-empty image with at least one
+// channel. Very large dimensions, more than 100 channels and an unfamiliar
+// compression type are reported as warnings.
+//
+// Valid therefore does not mean the image can be read: a file whose chunks are
+// corrupt is still Valid. Reading the pixels is what finds that.
+//
+// Problems with the file are reported in the result; the returned error is
+// always nil.
 func ValidateFile(path string) (*ValidationResult, error) {
 	result := &ValidationResult{Valid: true}
 

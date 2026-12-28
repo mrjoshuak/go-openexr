@@ -591,7 +591,7 @@ rgb, _ := exrutil.ExtractChannels(file, "R", "G", "B")
 // List layers in multi-layer EXR
 layers := exrutil.ListLayers(header) // ["diffuse", "specular", "ao"]
 
-// Validate file integrity
+// Check that a file opens and its header is usable (does not decode pixels)
 result, _ := exrutil.ValidateFile("render.exr")
 if !result.Valid {
     fmt.Println("Errors:", result.Errors)

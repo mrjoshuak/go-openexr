@@ -107,12 +107,24 @@ to was never produced by the code under test.
 # Reference-written fixtures with golden pixel values (requires oiiotool)
 ./scripts/gen-conformance-testdata.sh
 
+# What the reference decodes from the files directly under exr/testdata/, and
+# the three of them that are not OpenEXR's own (requires exrmetrics, oiiotool)
+./scripts/gen-reference-testdata.sh
+
 # The official ASWF openexr-images corpus (downloaded, not committed)
 cd testdata && ./download.sh
 
 # Digests for that corpus (requires the OpenImageIO Python module)
 python3 scripts/gen-reference-goldens.py
 ```
+
+The files directly under `exr/testdata/` are reference files too. Most are the
+OpenEXR project's own test images, byte for byte.
+`scripts/gen-reference-testdata.sh` writes the three that are not
+(`comp_rle.exr`, `comp_piz.exr` and `tiled.exr`) and records what the reference
+decodes from all of them. Do not add a file there that this library wrote: those
+three used to be exactly that, and two could not be decoded by anything while the
+third decoded, without an error, to noise.
 
 The `openexr-images` tests skip when the corpus is absent, so a clean checkout
 still tests fully against the committed conformance fixtures.

@@ -616,8 +616,7 @@ func openDeepTestFile(t *testing.T, name string) (*File, func()) {
 	path := filepath.Join("testdata", name)
 	f, err := os.Open(path)
 	if err != nil {
-		t.Skipf("Test file %s not available: %v", name, err)
-		return nil, func() {}
+		t.Fatalf("open: %v", err)
 	}
 
 	stat, err := f.Stat()
@@ -685,87 +684,18 @@ func TestFileOffsets(t *testing.T) {
 	t.Logf("Number of chunks: %d", len(offsets))
 }
 
+// TestDeepScanlineReader reads a deep file the reference wrote, whole.
 func TestDeepScanlineReader(t *testing.T) {
 	f, cleanup := openDeepTestFile(t, "11.deep.exr")
 	defer cleanup()
-	if f == nil {
-		return
-	}
 
-	// Check if file is deep
 	if !f.IsDeep() {
-		t.Skip("Test file is not deep")
+		t.Fatal("IsDeep() = false")
 	}
-
-	header := f.Header(0)
-	if header.IsTiled() {
-		t.Skip("Test file is tiled, not scanline")
+	if f.Header(0).IsTiled() {
+		t.Fatal("IsTiled() = true")
 	}
-
-	t.Logf("Deep file info:")
-	t.Logf("  DataWindow: %v", header.DataWindow())
-	t.Logf("  Compression: %s", header.Compression())
-	t.Logf("  Channels: %d", header.Channels().Len())
-
-	for i := 0; i < header.Channels().Len(); i++ {
-		ch := header.Channels().At(i)
-		t.Logf("    %s: %s", ch.Name, ch.Type)
-	}
-
-	// Create deep scanline reader
-	reader, err := NewDeepScanlineReader(f)
-	if err != nil {
-		t.Fatalf("NewDeepScanlineReader error: %v", err)
-	}
-
-	// Get dimensions
-	dw := header.DataWindow()
-	width := int(dw.Width())
-	height := int(dw.Height())
-
-	// Create deep frame buffer
-	fb := NewDeepFrameBuffer(width, height)
-
-	// Add slices for each channel
-	channels := header.Channels()
-	for i := 0; i < channels.Len(); i++ {
-		ch := channels.At(i)
-		fb.Insert(ch.Name, ch.Type)
-	}
-
-	reader.SetFrameBuffer(fb)
-
-	// Read sample counts first - just for a small range to test the code path
-	// The 11.deep.exr file appears to have a bug in sample counts or there's
-	// a parsing issue, so we limit this test to just testing the code path
-	err = reader.ReadPixelSampleCounts(int(dw.Min.Y), int(dw.Min.Y))
-	if err != nil {
-		// Just log, don't fail - we're testing the code path
-		t.Logf("ReadPixelSampleCounts error (may be expected): %v", err)
-	}
-
-	// Check total - if it's unreasonably large, skip the allocation
-	total := fb.TotalSampleCount()
-	t.Logf("Total samples: %d", total)
-
-	const maxReasonableSamples = uint64(10_000_000) // 10 million samples max for testing
-	if total > maxReasonableSamples {
-		t.Logf("Skipping full read - sample count too large for test")
-		return
-	}
-
-	// Allocate sample storage
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			fb.AllocateSamples(x, y)
-		}
-	}
-
-	// Read pixel data
-	err = reader.ReadPixels(int(dw.Min.Y), int(dw.Max.Y))
-	if err != nil {
-		t.Logf("ReadPixels error (may be expected): %v", err)
-	}
+	requireReferenceDeepCounts(t, "11.deep.exr", f)
 }
 
 func TestDeepScanlineReaderMultipleReads(t *testing.T) {
@@ -813,12 +743,8 @@ func TestDeepScanlineReaderMultipleReads(t *testing.T) {
 	midY := int(dw.Min.Y) + maxLines
 	err = reader.ReadPixelSampleCounts(int(dw.Min.Y), midY)
 	if err != nil {
-		// External test files may use features we don't support yet
-		t.Logf("ReadPixelSampleCounts error (may be expected for external files): %v", err)
-		return
+		t.Fatalf("ReadPixelSampleCounts: %v", err)
 	}
-
-	t.Logf("Partial read completed successfully")
 }
 
 func TestDeepTiledReaderReadTiles(t *testing.T) {

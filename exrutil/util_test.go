@@ -2,6 +2,7 @@ package exrutil
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -462,9 +463,8 @@ func TestExtractChannelFromTiled(t *testing.T) {
 	}
 	defer f.Close()
 
-	// Verify it's tiled
 	if !f.Header(0).IsTiled() {
-		t.Skip("Test file is not tiled")
+		t.Fatal("Test file is not tiled")
 	}
 
 	// Extract R channel from tiled file
@@ -476,7 +476,16 @@ func TestExtractChannelFromTiled(t *testing.T) {
 	h := f.Header(0)
 	expectedLen := h.Width() * h.Height()
 	if len(data) != expectedLen {
-		t.Errorf("len(data) = %d, want %d", len(data), expectedLen)
+		t.Fatalf("len(data) = %d, want %d", len(data), expectedLen)
+	}
+
+	// The file is a gradient: R rises from 0 to 1 across its 60 columns. The
+	// slack is one step of a half just below 1; a NaN fails.
+	for i, got := range data {
+		want := float64(i%60) / 59
+		if !(math.Abs(float64(got)-want) <= 1.0/2048) {
+			t.Fatalf("R at (%d,%d) = %v, want %v", i%60, i/60, got, want)
+		}
 	}
 }
 
@@ -770,8 +779,10 @@ func TestListLayersWithRootChannels(t *testing.T) {
 	}
 }
 
+// TestValidateFileWithTestData: files the reference reads must be Valid. That
+// their pixels decode is checked in the exr package, since ValidateFile does not
+// look at them.
 func TestValidateFileWithTestData(t *testing.T) {
-	// Test with real test files from testdata
 	testFiles := []string{
 		"../exr/testdata/tiled.exr",
 		"../exr/testdata/comp_none.exr",
@@ -790,6 +801,41 @@ func TestValidateFileWithTestData(t *testing.T) {
 				t.Errorf("ValidateFile(%s) Valid = false, want true. Errors: %v", path, result.Errors)
 			}
 		})
+	}
+}
+
+// TestValidateFileDoesNotDecodePixels pins what the doc comment says: a file with
+// a sound header and corrupt chunks is Valid. If ValidateFile learns to read
+// chunk data, this test and that comment change together.
+func TestValidateFileDoesNotDecodePixels(t *testing.T) {
+	data, err := os.ReadFile("../exr/testdata/comp_piz.exr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second half of the file is chunk data only.
+	for i := len(data) / 2; i < len(data); i++ {
+		data[i] = 0xff
+	}
+	path := filepath.Join(t.TempDir(), "corrupt_chunks.exr")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := exr.OpenFile(path)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer f.Close()
+	if _, err := ExtractChannel(f, "R"); err == nil {
+		t.Fatal("the corrupted file still decodes, so it shows nothing here")
+	}
+
+	result, err := ValidateFile(path)
+	if err != nil {
+		t.Fatalf("ValidateFile: %v", err)
+	}
+	if !result.Valid {
+		t.Errorf("Valid = false, want true: %v", result.Errors)
 	}
 }
 

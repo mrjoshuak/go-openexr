@@ -13,8 +13,7 @@ func openTestFile(t *testing.T, name string) (*File, func()) {
 	path := filepath.Join("testdata", name)
 	f, err := os.Open(path)
 	if err != nil {
-		t.Skipf("Test file %s not available: %v", name, err)
-		return nil, func() {}
+		t.Fatalf("open: %v", err)
 	}
 
 	stat, err := f.Stat()
@@ -31,7 +30,17 @@ func openTestFile(t *testing.T, name string) (*File, func()) {
 	return exrFile, func() { f.Close() }
 }
 
+// TestReadScanlineFiles reads one image in each lossless scanline compression.
+// Every file must decode to the samples the reference reads, and so to the same
+// samples as the uncompressed one.
 func TestReadScanlineFiles(t *testing.T) {
+	base, cleanup := openTestFile(t, "comp_none.exr")
+	defer cleanup()
+	want, err := readFlatPart(base, 0)
+	if err != nil {
+		t.Fatalf("comp_none.exr: %v", err)
+	}
+
 	tests := []struct {
 		name        string
 		compression Compression
@@ -41,58 +50,46 @@ func TestReadScanlineFiles(t *testing.T) {
 		{"comp_zip.exr", CompressionZIP},
 		{"comp_zips.exr", CompressionZIPS},
 		{"comp_piz.exr", CompressionPIZ},
-		{"comp_b44.exr", CompressionB44},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f, cleanup := openTestFile(t, tt.name)
 			defer cleanup()
-			if f == nil {
-				return
-			}
 
 			header := f.Header(0)
 			if header == nil {
 				t.Fatal("Header is nil")
 			}
-
-			t.Logf("File: %s", tt.name)
-			t.Logf("  Compression: %s", header.Compression())
-			t.Logf("  DataWindow: %v", header.DataWindow())
-			t.Logf("  DisplayWindow: %v", header.DisplayWindow())
-			t.Logf("  Channels: %d", header.Channels().Len())
-
-			// Verify compression matches expected
 			if header.Compression() != tt.compression {
 				t.Errorf("Compression = %v, want %v", header.Compression(), tt.compression)
 			}
-
-			// Create scanline reader
-			reader, err := NewScanlineReader(f)
-			if err != nil {
-				t.Fatalf("NewScanlineReader error: %v", err)
-			}
-
-			// Read all pixels
 			dw := header.DataWindow()
-			width := int(dw.Width())
-			height := int(dw.Height())
-
-			fb := NewFrameBuffer()
-			for i := 0; i < header.Channels().Len(); i++ {
-				ch := header.Channels().At(i)
-				fb.Set(ch.Name, NewSlice(PixelTypeFloat, make([]byte, width*height*4), width, height))
+			if dw != base.Header(0).DataWindow() {
+				t.Fatalf("DataWindow = %v, comp_none.exr has %v", dw, base.Header(0).DataWindow())
 			}
 
-			reader.SetFrameBuffer(fb)
-			err = reader.ReadPixels(int(dw.Min.Y), int(dw.Max.Y))
+			got, err := readFlatPart(f, 0)
 			if err != nil {
-				// Log but don't fail - some compression formats have known issues
-				t.Logf("ReadPixels warning (may be expected): %v", err)
+				t.Fatalf("ReadPixels: %v", err)
 			}
+			requireReferenceSamples(t, tt.name, 0, dw, got)
+			requireSameSamples(t, dw, header.Channels(), got, want)
 		})
 	}
+}
+
+// TestReadSubsampledB44File: comp_b44.exr is a valid file, but its chroma is
+// subsampled, which this library does not read. It must refuse, not return an
+// image; see TestReadFlowersFile.
+func TestReadSubsampledB44File(t *testing.T) {
+	f, cleanup := openTestFile(t, "comp_b44.exr")
+	defer cleanup()
+
+	if c := f.Header(0).Compression(); c != CompressionB44 {
+		t.Errorf("Compression = %v, want %v", c, CompressionB44)
+	}
+	requireSubsampledRefusal(t, "comp_b44.exr", f)
 }
 
 func TestReadTiledFile(t *testing.T) {
@@ -140,11 +137,18 @@ func TestReadTiledFile(t *testing.T) {
 	numTilesY := reader.NumTilesY()
 	t.Logf("Tiles: %dx%d", numTilesX, numTilesY)
 
-	err = reader.ReadTiles(0, numTilesX-1, 0, numTilesY-1)
-	if err != nil {
-		// Log but don't fail - tiled reading has known issues
-		t.Logf("ReadTiles warning (may be expected): %v", err)
+	if err := reader.ReadTiles(0, 0, numTilesX-1, numTilesY-1); err != nil {
+		t.Fatalf("ReadTiles: %v", err)
 	}
+	requireTiledGradient(t, fb, 0, 0, width-1, height-1)
+
+	// The buffer above converts to float. Read again in the file's own type,
+	// which is what the reference hashed.
+	native, err := readFlatPart(f, 0)
+	if err != nil {
+		t.Fatalf("ReadTiles: %v", err)
+	}
+	requireReferenceSamples(t, "tiled.exr", 0, dw, native)
 }
 
 // TestReadFlowersFile covers the one file in the corpus with subsampled
@@ -217,41 +221,26 @@ func TestReadFlowersFile(t *testing.T) {
 	}
 }
 
+// TestReadDWAFiles holds the two DWA files to the reference's own decode of
+// them, within the bounds conformance_dwa_test.go sets for the codec.
 func TestReadDWAFiles(t *testing.T) {
-	tests := []string{"comp_dwaa_v2.exr", "comp_dwab_v2.exr"}
+	tests := []struct {
+		name        string
+		compression Compression
+	}{
+		{"comp_dwaa_v2.exr", CompressionDWAA},
+		{"comp_dwab_v2.exr", CompressionDWAB},
+	}
 
-	for _, name := range tests {
-		t.Run(name, func(t *testing.T) {
-			f, cleanup := openTestFile(t, name)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, cleanup := openTestFile(t, tt.name)
 			defer cleanup()
-			if f == nil {
-				return
+
+			if c := f.Header(0).Compression(); c != tt.compression {
+				t.Errorf("Compression = %v, want %v", c, tt.compression)
 			}
-
-			header := f.Header(0)
-			t.Logf("%s compression: %s", name, header.Compression())
-
-			reader, err := NewScanlineReader(f)
-			if err != nil {
-				t.Fatalf("NewScanlineReader error: %v", err)
-			}
-
-			dw := header.DataWindow()
-			width := int(dw.Width())
-			height := int(dw.Height())
-
-			fb := NewFrameBuffer()
-			for i := 0; i < header.Channels().Len(); i++ {
-				ch := header.Channels().At(i)
-				fb.Set(ch.Name, NewSlice(PixelTypeFloat, make([]byte, width*height*4), width, height))
-			}
-
-			reader.SetFrameBuffer(fb)
-			err = reader.ReadPixels(int(dw.Min.Y), int(dw.Max.Y))
-			if err != nil {
-				// Log but don't fail - DWA decompression has known issues
-				t.Logf("ReadPixels warning (may be expected): %v", err)
-			}
+			requireReferenceDwa(t, tt.name, f)
 		})
 	}
 }
@@ -300,8 +289,7 @@ func TestOpenFile(t *testing.T) {
 	path := filepath.Join("testdata", "sample.exr")
 	f, err := OpenFile(path)
 	if err != nil {
-		t.Skipf("Test file not available: %v", err)
-		return
+		t.Fatalf("OpenFile: %v", err)
 	}
 	defer f.Close()
 
@@ -449,11 +437,11 @@ func TestReadSingleTile(t *testing.T) {
 	reader.SetFrameBuffer(fb)
 
 	// Read single tile
-	err = reader.ReadTile(0, 0)
-	if err != nil {
-		// Log but don't fail - tiled reading has known issues
-		t.Logf("ReadTile warning (may be expected): %v", err)
+	if err := reader.ReadTile(0, 0); err != nil {
+		t.Fatalf("ReadTile: %v", err)
 	}
+	td := reader.TileDescription()
+	requireTiledGradient(t, fb, 0, 0, int(td.XSize)-1, int(td.YSize)-1)
 }
 
 func TestReadTileLevel(t *testing.T) {
@@ -482,9 +470,9 @@ func TestReadTileLevel(t *testing.T) {
 	reader.SetFrameBuffer(fb)
 
 	// Read tile at level 0
-	err = reader.ReadTileLevel(0, 0, 0, 0)
-	if err != nil {
-		// Log but don't fail - tiled reading has known issues
-		t.Logf("ReadTileLevel warning (may be expected): %v", err)
+	if err := reader.ReadTileLevel(0, 0, 0, 0); err != nil {
+		t.Fatalf("ReadTileLevel: %v", err)
 	}
+	td := reader.TileDescription()
+	requireTiledGradient(t, fb, 0, 0, int(td.XSize)-1, int(td.YSize)-1)
 }

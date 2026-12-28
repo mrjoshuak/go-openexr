@@ -2024,45 +2024,32 @@ func TestScanlineReadChunkReuseMmapPath(t *testing.T) {
 	}
 }
 
+// TestScanlineReadDifferentCompressions reads the same image from a file in each
+// lossless compression, through the sequential path and the parallel one.
 func TestScanlineReadDifferentCompressions(t *testing.T) {
-	// Test reading test files with different compressions to exercise more code paths
-	compressions := []string{
+	saved := GetParallelConfig()
+	defer SetParallelConfig(saved)
+
+	for _, filename := range []string{
 		"comp_none.exr",
 		"comp_rle.exr",
 		"comp_zip.exr",
 		"comp_zips.exr",
-		// Skip comp_piz.exr as it may have compatibility issues
-	}
+		"comp_piz.exr",
+	} {
+		for _, workers := range []int{1, 4} {
+			t.Run(fmt.Sprintf("%s/workers=%d", filename, workers), func(t *testing.T) {
+				SetParallelConfig(ParallelConfig{NumWorkers: workers, GrainSize: 1})
 
-	for _, filename := range compressions {
-		t.Run(filename, func(t *testing.T) {
-			path := fmt.Sprintf("testdata/%s", filename)
-			f, err := OpenFile(path)
-			if err != nil {
-				t.Skipf("Test file not available: %v", err)
-				return
-			}
-			defer f.Close()
-
-			// Skip if tiled
-			if f.Header(0).IsTiled() {
-				t.Skip("Skipping tiled file")
-				return
-			}
-
-			sr, err := NewScanlineReader(f)
-			if err != nil {
-				t.Fatalf("NewScanlineReader error: %v", err)
-			}
-
-			dw := sr.DataWindow()
-			readFB, _ := AllocateChannels(sr.Header().Channels(), dw)
-			sr.SetFrameBuffer(readFB)
-
-			if err := sr.ReadPixels(int(dw.Min.Y), int(dw.Max.Y)); err != nil {
-				t.Logf("ReadPixels warning: %v (may be expected for some compressions)", err)
-			}
-		})
+				f, cleanup := openTestFile(t, filename)
+				defer cleanup()
+				fb, err := readFlatPart(f, 0)
+				if err != nil {
+					t.Fatalf("ReadPixels: %v", err)
+				}
+				requireReferenceSamples(t, filename, 0, f.Header(0).DataWindow(), fb)
+			})
+		}
 	}
 }
 

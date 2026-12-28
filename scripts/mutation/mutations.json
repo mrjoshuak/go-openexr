@@ -2751,6 +2751,216 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "rle-scanline-passes-dropped",
+      "codec": "RLE",
+      "description": "Scanline RLE skips the byte reordering and the predictor, in the writer and the reader",
+      "spec": "ImfRleCompressor.cpp reorders the bytes of a chunk into even and odd halves and applies the predictor before the run-length pass, and undoes both on read. v1.0.0 got these passes wrong; exr/testdata/comp_rle.exr was a file it wrote, which nothing could decode, and the tests that read it logged the error and passed.",
+      "symmetric": true,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\t// Reverse the predictor, then undo the byte reordering.\n\toutput := make([]byte, expectedSize)\n\tpredictor.ReconstructBytes(output, decompressed)\n",
+          "new": "\toutput := make([]byte, expectedSize)\n\tcopy(output, decompressed)\n"
+        },
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\tpredictor.DeconstructBytes(scratch, data)\n\n\treturn compression.RLECompress(scratch)",
+          "new": "\tcopy(scratch, data)\n\n\treturn compression.RLECompress(scratch)"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestScanlineWriteReadRoundTrip"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestReadScanlineFiles"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestScanlineReadDifferentCompressions"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestRoundTripWithReferenceFiles"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadReferenceFiles"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "rle-scanline-writer-passes-dropped",
+      "codec": "RLE",
+      "description": "Scanline RLE skips the byte reordering and the predictor in the writer only",
+      "spec": "ImfRleCompressor.cpp, as above. The reader is right, so every test that only reads a reference file passes; the test that writes one back and reads it again used to log a failure at that step and return.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\tpredictor.DeconstructBytes(scratch, data)\n\n\treturn compression.RLECompress(scratch)",
+          "new": "\tcopy(scratch, data)\n\n\treturn compression.RLECompress(scratch)"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestRoundTripWithReferenceFiles"
+        }
+      ],
+      "expect": {
+        "added": "killed"
+      }
+    },
+    {
+      "id": "zip-tile-passes-dropped",
+      "codec": "ZIP",
+      "description": "Tiled ZIP skips the byte reordering and the predictor, in the writer and the reader",
+      "spec": "ImfZip.cpp reorders the bytes of a chunk into even and odd halves and applies the predictor before deflate, and undoes both on read. A stream without them inflates to the right size, so no reader reports an error and every sample is wrong. exr/testdata/tiled.exr was such a file: the reference read it as noise with 325 NaNs, and the tests that read it did not look.",
+      "symmetric": true,
+      "edits": [
+        {
+          "file": "exr/tiled.go",
+          "count": 1,
+          "old": "\tpredictor.ReconstructBytes(output, buf.data)\n",
+          "new": "\tcopy(output, buf.data)\n"
+        },
+        {
+          "file": "exr/tiled.go",
+          "count": 1,
+          "old": "\tpredictor.DeconstructBytes(scratch, data)\n\tlevel := w.header.ZIPLevel()\n",
+          "new": "\tcopy(scratch, data)\n\tlevel := w.header.ZIPLevel()\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestTiledWriteAndReadZIP"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestReadTiledFile"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadSingleTile"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadTileLevel"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadReferenceFiles"
+        },
+        {
+          "pkg": "./exrutil/",
+          "run": "TestExtractChannelFromTiled"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "dwa-inverse-csc-red",
+      "codec": "DWA",
+      "description": "The DWA decoder converts Cr back to red with 1.4747 instead of 1.5747",
+      "spec": "OpenEXR internal_dwa_simd.h csc709Inverse: R' = Y' + 1.5747 Cr.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/dwa_dct.go",
+          "count": 1,
+          "old": "float32(1.5747*cr)",
+          "new": "float32(1.4747*cr)"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestReadDWAFiles"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadReferenceFiles"
+        }
+      ],
+      "expect": {
+        "added": "killed"
+      }
+    },
+    {
+      "id": "b44-reader-accepts-subsampling",
+      "codec": "B44",
+      "description": "The scanline B44 reader no longer refuses channels with ySampling above 1",
+      "spec": "A channel with ySampling n has samples only on every n-th row, so its chunks are smaller than the layout this reader assumes. exr/testdata/comp_b44.exr and Flowers.exr are the reference's files of that kind. Not reading them is this library's documented limit; an image or an unrelated error in place of ErrSubsampledChannels is the defect.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "func (r *ScanlineReader) decompressB44(data []byte, numLines int) ([]byte, error) {\n\twidth := int(r.dataWindow.Width())\n\texpectedSize := r.calculateChunkSize(numLines)\n\n\t// Build channel info - channels are sorted by name in the file\n\tsortedChannels := r.channelList.SortedByName()\n\tif err := checkNoYSubsampling(sortedChannels); err != nil {\n\t\treturn nil, err\n\t}\n",
+          "new": "func (r *ScanlineReader) decompressB44(data []byte, numLines int) ([]byte, error) {\n\twidth := int(r.dataWindow.Width())\n\texpectedSize := r.calculateChunkSize(numLines)\n\n\t// Build channel info - channels are sorted by name in the file\n\tsortedChannels := r.channelList.SortedByName()\n"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestReadSubsampledB44File"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadReferenceFiles"
+        }
+      ],
+      "expect": {
+        "added": "killed"
+      }
+    },
+    {
+      "id": "deep-counts-stay-cumulative",
+      "codec": "core",
+      "description": "The deep scanline reader stores the cumulative sample count as each pixel's own",
+      "spec": "The OpenEXR file layout document: the pixel offset table of a deep scanline block holds, for each pixel, the total number of samples in the row up to and including it. A pixel's count is the difference from the one before.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/deep.go",
+          "count": 1,
+          "old": "\t\t\t\t\tr.fb.SetSampleCount(x, absY-yMin, cumulative-prevCumulative)\n",
+          "new": "\t\t\t\t\tr.fb.SetSampleCount(x, absY-yMin, cumulative)\n"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestDeepScanlineReader"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestReadReferenceFiles"
+        }
+      ],
+      "expect": {
+        "added": "killed"
+      }
     }
   ]
 }

@@ -1,7 +1,6 @@
 package exr
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +55,9 @@ func TestValidationWithExrInfo(t *testing.T) {
 	}
 }
 
-// TestRoundTripWithReferenceFiles tests round-trip reading and writing with reference files.
+// TestRoundTripWithReferenceFiles reads each reference file, writes it again in
+// the same compression and reads that back. Both reads must give the samples the
+// reference reads from the original.
 func TestRoundTripWithReferenceFiles(t *testing.T) {
 	testFiles := []struct {
 		name        string
@@ -71,112 +72,43 @@ func TestRoundTripWithReferenceFiles(t *testing.T) {
 
 	for _, tt := range testFiles {
 		t.Run(tt.name, func(t *testing.T) {
-			// Open reference file
-			path := filepath.Join("testdata", tt.name)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Skipf("Test file %s not available: %v", tt.name, err)
-				return
-			}
-
-			// Parse the file
-			reader := bytes.NewReader(data)
-			f, err := OpenReader(reader, int64(len(data)))
-			if err != nil {
-				t.Fatalf("OpenReader error: %v", err)
-			}
+			f, cleanup := openTestFile(t, tt.name)
+			defer cleanup()
 
 			header := f.Header(0)
-			if header == nil {
-				t.Fatal("No header found")
-			}
-
-			t.Logf("File: %s", tt.name)
-			t.Logf("  DataWindow: %v", header.DataWindow())
-			t.Logf("  Compression: %v", header.Compression())
-			t.Logf("  Channels: %d", header.Channels().Len())
-
-			// Verify compression matches expected
 			if header.Compression() != tt.compression {
 				t.Errorf("Compression = %v, want %v", header.Compression(), tt.compression)
 			}
+			dw := header.DataWindow()
 
-			// Create a scanline reader and read the data
-			if !header.IsTiled() {
-				sr, err := NewScanlineReader(f)
-				if err != nil {
-					t.Fatalf("NewScanlineReader error: %v", err)
-				}
-
-				dw := header.DataWindow()
-				width := int(dw.Width())
-				height := int(dw.Height())
-
-				fb, _ := AllocateChannels(header.Channels(), dw)
-				sr.SetFrameBuffer(fb)
-
-				err = sr.ReadPixels(int(dw.Min.Y), int(dw.Max.Y))
-				if err != nil {
-					// Some reference files may use features we don't fully support yet
-					t.Logf("ReadPixels warning (may be expected): %v", err)
-					return
-				}
-
-				// Write to new file and validate
-				tmpFile := filepath.Join(t.TempDir(), "roundtrip.exr")
-				if err := writeRoundTripFile(t, tmpFile, header, fb, width, height); err != nil {
-					t.Logf("writeRoundTripFile warning: %v", err)
-					return
-				}
-
-				// Validate with exrinfo if available
-				validateWithExrInfo(t, tmpFile)
+			fb, err := readFlatPart(f, 0)
+			if err != nil {
+				t.Fatalf("ReadPixels: %v", err)
 			}
+			requireReferenceSamples(t, tt.name, 0, dw, fb)
+
+			tmpFile := filepath.Join(t.TempDir(), "roundtrip.exr")
+			if err := writeRoundTripFile(t, tmpFile, header, fb, int(dw.Width()), int(dw.Height())); err != nil {
+				t.Fatalf("writeRoundTripFile: %v", err)
+			}
+
+			out, err := OpenFile(tmpFile)
+			if err != nil {
+				t.Fatalf("OpenFile of the rewritten file: %v", err)
+			}
+			defer out.Close()
+			if c := out.Header(0).Compression(); c != tt.compression {
+				t.Errorf("rewritten file: Compression = %v, want %v", c, tt.compression)
+			}
+			again, err := readFlatPart(out, 0)
+			if err != nil {
+				t.Fatalf("ReadPixels of the rewritten file: %v", err)
+			}
+			requireReferenceSamples(t, tt.name, 0, dw, again)
+
+			// Validate with exrinfo if available
+			validateWithExrInfo(t, tmpFile)
 		})
-	}
-}
-
-// TestReadReferenceFiles tests reading all reference files in testdata.
-func TestReadReferenceFiles(t *testing.T) {
-	files, err := os.ReadDir("testdata")
-	if err != nil {
-		t.Skipf("Cannot read testdata directory: %v", err)
-		return
-	}
-
-	for _, file := range files {
-		if !file.IsDir() && filepath.Ext(file.Name()) == ".exr" {
-			t.Run(file.Name(), func(t *testing.T) {
-				path := filepath.Join("testdata", file.Name())
-				data, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatalf("Cannot read file: %v", err)
-				}
-
-				reader := bytes.NewReader(data)
-				f, err := OpenReader(reader, int64(len(data)))
-				if err != nil {
-					// Some files might have features we don't support yet
-					t.Logf("Cannot open %s: %v", file.Name(), err)
-					return
-				}
-
-				header := f.Header(0)
-				if header == nil {
-					t.Error("No header found")
-					return
-				}
-
-				t.Logf("%s:", file.Name())
-				t.Logf("  Version: %d", f.Version())
-				t.Logf("  IsTiled: %v", f.IsTiled())
-				t.Logf("  IsDeep: %v", f.IsDeep())
-				t.Logf("  IsMultiPart: %v", f.IsMultiPart())
-				t.Logf("  DataWindow: %v", header.DataWindow())
-				t.Logf("  Compression: %v", header.Compression())
-				t.Logf("  Channels: %d", header.Channels().Len())
-			})
-		}
 	}
 }
 
