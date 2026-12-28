@@ -2492,8 +2492,14 @@
         {
           "file": "cmd/exrcheck/main.go",
           "count": 1,
-          "old": "\t\tif len(data) == rawSize {\n\t\t\treturn nil\n\t\t}\n\t\t_, err := compression.PIZDecompressBytesChannels(data, pizChannels)\n\t\treturn err",
-          "new": "\t\t_, err := compression.PIZDecompress(data, tileWidth, tileHeight, channels.Len())\n\t\treturn err"
+          "old": "\t\t_, err := compression.PIZDecompressBytesChannels(data, grids)\n\t\treturn err",
+          "new": "\t\t_, err := compression.PIZDecompress(data, grids[len(grids)-1].NX, grids[len(grids)-1].NY, len(grids))\n\t\treturn err"
+        },
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\tif len(data) == rawSize {\n",
+          "new": "\tif len(data) == rawSize && comp != exr.CompressionPIZ {\n"
         }
       ],
       "added_tests": [
@@ -2538,6 +2544,158 @@
         {
           "pkg": "./compression/",
           "run": "TestFastHufDecoderResetForgetsALoneFirstEntry"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "exrcheck-levels-always-round-up",
+      "codec": "tiled",
+      "description": "exrcheck rounds every mipmap and ripmap level size up, whatever the header's rounding mode",
+      "spec": "OpenEXR ImfTiledMisc.cpp levelSize: a level is the full size divided by 2^l, rounded down for ROUND_DOWN and up for ROUND_UP, and never less than 1. exrcheck halved with (n+1)/2 in both modes, so in a ROUND_DOWN file whose sizes are odd it expected more samples than the later levels hold and reported valid files INVALID.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\t\twidth = min(int(td.XSize), header.LevelWidth(lx)-tx*int(td.XSize))\n\t\theight = min(int(td.YSize), header.LevelHeight(ly)-ty*int(td.YSize))\n",
+          "new": "\t\tlevelWidth, levelHeight := int(dw.Width()), int(dw.Height())\n\t\tfor i := 0; i < lx; i++ {\n\t\t\tlevelWidth = max(1, (levelWidth+1)/2)\n\t\t}\n\t\tfor i := 0; i < ly; i++ {\n\t\t\tlevelHeight = max(1, (levelHeight+1)/2)\n\t\t}\n\t\twidth = min(int(td.XSize), levelWidth-tx*int(td.XSize))\n\t\theight = min(int(td.YSize), levelHeight-ty*int(td.YSize))\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsReferencePIZ"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsSubsampledPIZ"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsTiledLevels"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsConformanceCorpus"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "exrcheck-raw-chunks-only-for-piz",
+      "codec": "RLE/ZIP",
+      "description": "exrcheck decodes RLE and ZIP chunks that were stored raw because they did not shrink",
+      "spec": "OpenEXR ImfOutputFile.cpp and ImfTiledOutputFile.cpp store a chunk uncompressed when its compressed form is not smaller, for every compression, and a reader knows it only by its size. exrcheck applied that to NONE and PIZ alone and ran the RLE and ZIP decoders on raw samples, so a file of noise, or one with levels of a few pixels, was reported INVALID.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\tif len(data) == rawSize {\n",
+          "new": "\tif len(data) == rawSize && (comp == exr.CompressionNone || comp == exr.CompressionPIZ) {\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsReferencePIZ"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsSubsampledPIZ"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsRawStoredChunks"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsTiledLevels"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsConformanceCorpus"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "exrcheck-accepts-oversized-chunk",
+      "codec": "PIZ",
+      "description": "exrcheck accepts a chunk larger than its samples uncompressed when the decoder ignores what follows its data",
+      "spec": "A writer stores a chunk raw rather than let it grow, so no chunk is larger than its uncompressed size; checkOpenEXRFile (OpenEXR 3.5.5) refuses a PIZ chunk with 100,000 bytes after its data. The PIZ decoder here stops at the end of its Huffman block and says nothing about the rest.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\tif len(data) > rawSize {\n",
+          "new": "\tif false {\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsReferencePIZ"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsSubsampledPIZ"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileRejectsDamagedChunks"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "exrcheck-ignores-chunk-row",
+      "codec": "scanline",
+      "description": "exrcheck does not look at the row a scanline chunk says it starts at",
+      "spec": "OpenEXR file layout: a scanline chunk begins with the y coordinate of its first row, and the offset table is in increasing y. checkOpenEXRFile (OpenEXR 3.5.5) refuses a chunk whose y is not the one its place in the table calls for.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "cmd/exrcheck/main.go",
+          "count": 1,
+          "old": "\t\tif int(leader.y) != y {\n",
+          "new": "\t\tif false {\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsReferencePIZ"
+        },
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileAcceptsSubsampledPIZ"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./cmd/exrcheck/",
+          "run": "TestValidateFileRejectsDamagedChunks"
         }
       ],
       "expect": {

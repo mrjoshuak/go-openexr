@@ -29,7 +29,7 @@ import (
 
 	"github.com/mrjoshuak/go-openexr/compression"
 	"github.com/mrjoshuak/go-openexr/exr"
-	"github.com/mrjoshuak/go-openexr/internal/predictor"
+	"github.com/mrjoshuak/go-openexr/internal/chunkgeom"
 	"github.com/mrjoshuak/go-openexr/internal/xdr"
 )
 
@@ -742,7 +742,6 @@ func validateChunkData(f *exr.File, part int, result *ValidationResult) {
 	isTiled := header.IsTiled()
 	isDeep := exr.IsDeep(f.VersionField())
 	isMultiPart := f.IsMultiPart()
-	compression := header.Compression()
 
 	// For multipart files, the chunk format is different (includes part number prefix).
 	// The current File.ReadChunk API doesn't properly handle multipart chunk headers,
@@ -767,12 +766,14 @@ func validateChunkData(f *exr.File, part int, result *ValidationResult) {
 	for chunkIdx := 0; chunkIdx < len(offsets); chunkIdx++ {
 		var data []byte
 		var err error
-		var tileCoords [4]int32 // tileX, tileY, levelX, levelY
+		var leader chunkLeader
 
 		if isTiled {
-			tileCoords, data, err = f.ReadTileChunk(part, chunkIdx)
+			var at [4]int32 // tileX, tileY, levelX, levelY
+			at, data, err = f.ReadTileChunk(part, chunkIdx)
+			leader = chunkLeader{tileX: int(at[0]), tileY: int(at[1]), levelX: int(at[2]), levelY: int(at[3])}
 		} else {
-			_, data, err = f.ReadChunk(part, chunkIdx)
+			leader.y, data, err = f.ReadChunk(part, chunkIdx)
 		}
 
 		if err != nil {
@@ -783,8 +784,17 @@ func validateChunkData(f *exr.File, part int, result *ValidationResult) {
 			continue
 		}
 
+		grids, rawSize, err := chunkGrids(header, isTiled, chunkIdx, leader)
+		if err != nil {
+			chunkErrors++
+			if chunkErrors <= maxChunkErrors {
+				result.addErrorf("%schunk %d: misplaced: %v", prefix, chunkIdx, err)
+			}
+			continue
+		}
+
 		// Try to decompress the data to verify it's valid
-		err = validateChunkDecompression(data, header, compression, isTiled, chunkIdx, tileCoords)
+		err = validateChunkDecompression(data, header.Compression(), grids, rawSize)
 		if err != nil {
 			chunkErrors++
 			if chunkErrors <= maxChunkErrors {
@@ -798,175 +808,118 @@ func validateChunkData(f *exr.File, part int, result *ValidationResult) {
 	}
 }
 
-// validateChunkDecompression attempts to decompress a chunk to verify data integrity.
-// For tiled images, tileCoords contains [tileX, tileY, levelX, levelY].
-func validateChunkDecompression(data []byte, header *exr.Header, comp exr.Compression, isTiled bool, chunkIdx int, tileCoords [4]int32) error {
-	dw := header.DataWindow()
-	channels := header.Channels()
+// chunkLeader is what a chunk says about where it belongs: its first row for a
+// scanline chunk, its tile and level for a tile.
+type chunkLeader struct {
+	y              int32
+	tileX, tileY   int
+	levelX, levelY int
+}
 
-	var tileWidth, tileHeight int
-	var chunkY int // the chunk's first row, for a scanline chunk
+// chunkGrids returns the grid of samples each channel stores in a chunk, in
+// file order, and the size in bytes of those samples uncompressed.
+//
+// Every question this tool asks of a chunk is answered from these two, whatever
+// the compression. Each codec used to work the size out for itself, and the
+// answers drifted from what the readers do and from each other. So nothing is
+// derived here that package exr already knows: level sizes, which depend on the
+// header's rounding mode, and level and tile counts come from the Header, and
+// the rows a subsampled channel stores are counted by the readers' own rule.
+//
+// It returns an error if the chunk's leader does not fit the header.
+func chunkGrids(header *exr.Header, isTiled bool, chunkIdx int, leader chunkLeader) ([]compression.PIZChannel, int, error) {
+	dw := header.DataWindow()
+	width, height := int(dw.Width()), 0
+	y := 0 // the chunk's first row, for a scanline chunk
 
 	if isTiled {
 		td := header.TileDescription()
 		if td == nil {
-			return errors.New("tiled image missing tile description")
+			return nil, 0, errors.New("tiled image missing tile description")
 		}
-
-		tileX, tileY := int(tileCoords[0]), int(tileCoords[1])
-		levelX, levelY := int(tileCoords[2]), int(tileCoords[3])
-
-		// Calculate level dimensions (for mipmap/ripmap)
-		levelWidth := int(dw.Width())
-		levelHeight := int(dw.Height())
-
-		if td.Mode == exr.LevelModeMipmap || td.Mode == exr.LevelModeRipmap {
-			// For mipmaps, each level is half the size
-			for i := 0; i < levelX; i++ {
-				levelWidth = max(1, (levelWidth+1)/2)
-			}
-			for i := 0; i < levelY; i++ {
-				levelHeight = max(1, (levelHeight+1)/2)
-			}
+		lx, ly := leader.levelX, leader.levelY
+		if lx < 0 || lx >= header.NumXLevels() || ly < 0 || ly >= header.NumYLevels() ||
+			(td.Mode == exr.LevelModeMipmap && lx != ly) {
+			return nil, 0, fmt.Errorf("no level (%d,%d) in this image", lx, ly)
 		}
-
-		// Calculate actual tile dimensions (edge tiles may be smaller)
-		tileStartX := tileX * int(td.XSize)
-		tileStartY := tileY * int(td.YSize)
-
-		tileWidth = min(int(td.XSize), levelWidth-tileStartX)
-		tileHeight = min(int(td.YSize), levelHeight-tileStartY)
-
-		if tileWidth <= 0 || tileHeight <= 0 {
-			return fmt.Errorf("invalid tile dimensions: %dx%d at tile (%d,%d) level (%d,%d)",
-				tileWidth, tileHeight, tileX, tileY, levelX, levelY)
+		tx, ty := leader.tileX, leader.tileY
+		if tx < 0 || tx >= header.NumXTiles(lx) || ty < 0 || ty >= header.NumYTiles(ly) {
+			return nil, 0, fmt.Errorf("no tile (%d,%d) in level (%d,%d)", tx, ty, lx, ly)
 		}
+		// Tiles at the right and bottom edges of a level are cut short by it.
+		width = min(int(td.XSize), header.LevelWidth(lx)-tx*int(td.XSize))
+		height = min(int(td.YSize), header.LevelHeight(ly)-ty*int(td.YSize))
 	} else {
-		// Scanline mode
-		tileWidth = int(dw.Width())
-		linesPerChunk := comp.ScanlinesPerChunk()
-
-		minY := int(dw.Min.Y)
-		maxY := int(dw.Max.Y)
-		chunkY = minY + chunkIdx*linesPerChunk
-
-		tileHeight = linesPerChunk
-		if chunkY+tileHeight-1 > maxY {
-			tileHeight = maxY - chunkY + 1
+		linesPerChunk := header.Compression().ScanlinesPerChunk()
+		y = int(dw.Min.Y) + chunkIdx*linesPerChunk
+		if int(leader.y) != y {
+			return nil, 0, fmt.Errorf("chunk says it starts at row %d, expected %d", leader.y, y)
 		}
+		height = min(linesPerChunk, int(dw.Max.Y)-y+1)
 	}
 
-	// Calculate expected uncompressed size
-	bytesPerLine := 0
-	for i := 0; i < channels.Len(); i++ {
-		ch := channels.At(i)
-		pixelsInChannel := (tileWidth + int(ch.XSampling) - 1) / int(ch.XSampling)
-		bytesPerLine += pixelsInChannel * ch.Type.Size()
+	channels := header.Channels().SortedByName()
+	grids := make([]compression.PIZChannel, len(channels))
+	rawSize := 0
+	for i, ch := range channels {
+		nx, ny := width, height
+		if !isTiled { // a tiled part cannot be subsampled
+			nx = (width + int(ch.XSampling) - 1) / int(ch.XSampling)
+			ny = chunkgeom.SampledRows(y, y+height-1, int(ch.YSampling))
+		}
+		// Size counts 16-bit values: one for HALF, two for FLOAT and UINT.
+		grids[i] = compression.PIZChannel{Size: ch.Type.Size() / 2, NX: nx, NY: ny}
+		rawSize += nx * ny * ch.Type.Size()
 	}
-	expectedSize := bytesPerLine * tileHeight
+	return grids, rawSize, nil
+}
 
-	// Try to decompress based on compression type
+// validateChunkDecompression attempts to decompress a chunk to verify data
+// integrity. grids and rawSize are what chunkGrids says the chunk holds.
+func validateChunkDecompression(data []byte, comp exr.Compression, grids []compression.PIZChannel, rawSize int) error {
+	// A writer stores a chunk that did not shrink as it is, whatever the
+	// compression, and its size is the only sign of that. There is nothing to
+	// decode then.
+	if len(data) == rawSize {
+		return nil
+	}
+	if len(data) == 0 {
+		return errors.New("empty compressed data for non-empty chunk")
+	}
+
+	switch comp {
+	case exr.CompressionPXR24, exr.CompressionB44, exr.CompressionB44A,
+		exr.CompressionDWAA, exr.CompressionDWAB:
+		// These are not decoded, so nothing more is known about them. The
+		// bound below is not applied either: the reference reads a B44 chunk
+		// with a few bytes to spare after its blocks.
+		return nil
+	}
+
+	// So a chunk of the rest is never larger than its samples uncompressed.
+	if len(data) > rawSize {
+		return fmt.Errorf("chunk is larger than its uncompressed size: got %d, expected at most %d", len(data), rawSize)
+	}
+
 	switch comp {
 	case exr.CompressionNone:
-		// Uncompressed data should match expected size
-		if len(data) != expectedSize {
-			return fmt.Errorf("uncompressed size mismatch: got %d, expected %d", len(data), expectedSize)
-		}
-		return nil
+		return fmt.Errorf("uncompressed size mismatch: got %d, expected %d", len(data), rawSize)
 
 	case exr.CompressionRLE:
-		decompressed, err := compression.RLEDecompress(data, expectedSize)
-		if err != nil {
-			return err
-		}
-		predictor.Decode(decompressed)
-		return nil
-
-	case exr.CompressionZIPS, exr.CompressionZIP:
-		decompressed, err := compression.ZIPDecompress(data, expectedSize)
-		if err != nil {
-			return err
-		}
-		deinterleaved := compression.Deinterleave(decompressed)
-		predictor.Decode(deinterleaved)
-		return nil
-
-	case exr.CompressionPIZ:
-		// PIZ codes each channel on its own grid: a subsampled channel holds
-		// fewer values than the chunk has pixels, and a FLOAT or UINT one holds
-		// two 16-bit values a pixel. The decoder returns an error unless the
-		// count it is given is the count the chunk holds, so the count is made
-		// the way the readers make it. Tiled parts cannot be subsampled.
-		sorted := channels.SortedByName()
-		if len(sorted) == 0 {
-			return errors.New("PIZ chunk in a part with no channels")
-		}
-		pizChannels := make([]compression.PIZChannel, len(sorted))
-		rawSize := 0
-		for i, ch := range sorted {
-			size := 1
-			if ch.Type == exr.PixelTypeFloat || ch.Type == exr.PixelTypeUint {
-				size = 2
-			}
-			nx, ny := tileWidth, tileHeight
-			if !isTiled {
-				nx = (tileWidth + int(ch.XSampling) - 1) / int(ch.XSampling)
-				ny = sampledRows(chunkY, chunkY+tileHeight-1, int(ch.YSampling))
-			}
-			pizChannels[i] = compression.PIZChannel{Size: size, NX: nx, NY: ny}
-			rawSize += nx * ny * size * 2
-		}
-		// A chunk that did not shrink is stored as it is.
-		if len(data) == rawSize {
-			return nil
-		}
-		_, err := compression.PIZDecompressBytesChannels(data, pizChannels)
+		_, err := compression.RLEDecompress(data, rawSize)
 		return err
 
-	case exr.CompressionPXR24:
-		// For PXR24, we need channel info but skip full decompression for now
-		// Just check that the data can be parsed
-		_, err := compression.ZIPDecompress(data, 0) // Try zlib header
-		if err != nil && len(data) > 0 {
-			// Not zlib compressed - might be uncompressed PXR24
-			return nil
-		}
-		return nil
+	case exr.CompressionZIPS, exr.CompressionZIP:
+		_, err := compression.ZIPDecompress(data, rawSize)
+		return err
 
-	case exr.CompressionB44, exr.CompressionB44A:
-		// B44 has a specific structure we could validate
-		// For now, just check data exists
-		if len(data) == 0 && expectedSize > 0 {
-			return errors.New("empty compressed data for non-empty chunk")
-		}
-		return nil
-
-	case exr.CompressionDWAA, exr.CompressionDWAB:
-		// DWA has complex structure
-		// For now, just check data exists
-		if len(data) == 0 && expectedSize > 0 {
-			return errors.New("empty compressed data for non-empty chunk")
-		}
-		return nil
+	case exr.CompressionPIZ:
+		_, err := compression.PIZDecompressBytesChannels(data, grids)
+		return err
 
 	default:
 		return fmt.Errorf("unknown compression type: %d", comp)
 	}
-}
-
-// sampledRows counts the rows from y1 to y2 that a channel with the given
-// ySampling stores: those whose coordinate is a multiple of it.
-func sampledRows(y1, y2, ySampling int) int {
-	if ySampling <= 1 {
-		return y2 - y1 + 1
-	}
-	n := 0
-	for y := y1; y <= y2; y++ {
-		if y%ySampling == 0 {
-			n++
-		}
-	}
-	return n
 }
 
 // validateStrictCompliance performs additional checks in strict mode.
