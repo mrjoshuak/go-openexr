@@ -138,8 +138,21 @@ skip() {
 	fi
 }
 note() { printf '  ..   - %s\n' "$*"; }
-# gap records something this run could not measure, and why. It does not fail.
-gap() { printf '  gap  - %s\n' "$*"; }
+# gap records a check this run could not make, and why: a reference tool that
+# is missing, would not build, or would not write its side of a comparison. It
+# counts as a skip, so STRICT fails on it and the machine the gate runs on does
+# not get to decide what the gate covers.
+#
+# It was called in twenty places and defined nowhere until it was added here.
+# The shell printed "command not found" and went on, so a missing tool left
+# its check out of the run and out of the summary line, with STRICT or without.
+gap() {
+	printf '  gap  - %s\n' "$*"
+	skips=$((skips + 1))
+	if [ "$STRICT" = "1" ]; then
+		failures=$((failures + 1))
+	fi
+}
 section() { printf '\n=== %s ===\n' "$*"; }
 
 echo "go-openexr validation gate"
