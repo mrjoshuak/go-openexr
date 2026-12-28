@@ -114,6 +114,9 @@ func HTJ2KDecompressPartial(src []byte, channels []HTJ2KChannelInfo, opts *HTJ2K
 	}
 
 	codestream := src[headerSize:]
+	if err := htj2kCheckPixels(codestream); err != nil {
+		return nil, err
+	}
 	cfg := opts.config()
 	n := len(channels)
 

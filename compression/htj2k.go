@@ -515,6 +515,9 @@ func HTJ2KDecompress(src []byte, expectedSize int, channels []HTJ2KChannelInfo) 
 	if anyHalf && !allHalf {
 		return nil, errors.New("htj2k: mixed HALF and 32-bit channels not supported")
 	}
+	if err := htj2kCheckPixels(codestream); err != nil {
+		return nil, err
+	}
 
 	n := len(channels)
 	var output []byte

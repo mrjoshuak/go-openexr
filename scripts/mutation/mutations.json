@@ -3188,6 +3188,84 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "htj2k-tileparts-unguarded",
+      "codec": "HTJ2K",
+      "description": "a chunk whose tile is divided into tile-parts is decoded from the first one alone and returned as wrong pixels with no error. Temporary: the guard exists because go-jpeg2000 before 1.6.0 reads only a tile's first tile-part. When go.mod moves to 1.6.0, delete the guard, its tests, this entry and htj2k-tileparts-empty-refused, and add grad_half_htj2k256 and grad_half_htj2k32 to the pixel comparison in exr/conformance_test.go against grad_half.golden",
+      "spec": "ISO/IEC 15444-1 A.4.2: a tile may be divided into several tile-parts, and its packets run on from each into the next. OpenEXR 3.5.5 writes six per tile, one for each resolution. docs/CONFORMANCE.md rule 4: an error, never partial data presented as complete.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/htj2k_tileparts.go",
+          "count": 1,
+          "old": "func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {\n",
+          "new": "func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {\n\treturn nil\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KCompressDecompressRGB"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KBuildPacketIndex"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestHTJ2KIsSupported"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KTilePartsAreRefused"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KTilePartHeaderDamage"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestHTJ2KTilePartsReadIsAnError"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "htj2k-tileparts-empty-refused",
+      "codec": "HTJ2K",
+      "description": "the tile-part guard refuses constant-color chunks, which decode exactly because every tile-part after the first holds only empty packets. Temporary, like htj2k-tileparts-unguarded: delete both when go.mod moves to go-jpeg2000 1.6.0",
+      "spec": "ISO/IEC 15444-1 B.10.3: the first bit of a packet header is zero when the packet is empty, so skipping such packets loses nothing. docs/CONFORMANCE.md rule 3: we read whatever we can make sense of.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/htj2k_tileparts.go",
+          "count": 1,
+          "old": "return htj2kCheckTileParts(codestream, true)",
+          "new": "return htj2kCheckTileParts(codestream, false)"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KCompressDecompressRGB"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestHTJ2KConstantColorTilePartsRead"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

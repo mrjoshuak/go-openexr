@@ -11,6 +11,10 @@ import (
 // the raw JPEG 2000 codestream along with the channel mapping.
 // This is useful for direct access to the J2K data for advanced processing
 // such as packet extraction or progressive decoding.
+//
+// The codestream is returned as the file holds it, whether or not this package
+// can decode it. See ErrHTJ2KTileParts before handing it to go-jpeg2000
+// directly.
 func HTJ2KExtractCodestream(src []byte) (codestream []byte, channelMap []uint16, err error) {
 	if len(src) < htj2kHeaderSize {
 		return nil, nil, ErrHTJ2KCorrupted
@@ -38,6 +42,9 @@ func HTJ2KExtractPackets(src []byte) ([]jpeg2000.Packet, []uint16, error) {
 		return nil, nil, fmt.Errorf("htj2k: %w", err)
 	}
 
+	if err := htj2kCheckPackets(codestream); err != nil {
+		return nil, nil, err
+	}
 	packets, err := jpeg2000.ExtractPackets(codestream)
 	if err != nil {
 		return nil, nil, fmt.Errorf("htj2k: packet extraction failed: %w", err)
@@ -59,6 +66,9 @@ func HTJ2KBuildPacketIndex(src []byte) (*jpeg2000.PacketIndex, []uint16, error) 
 		return nil, nil, fmt.Errorf("htj2k: %w", err)
 	}
 
+	if err := htj2kCheckPackets(codestream); err != nil {
+		return nil, nil, err
+	}
 	index, err := jpeg2000.BuildPacketIndex(codestream)
 	if err != nil {
 		return nil, nil, fmt.Errorf("htj2k: packet index failed: %w", err)
@@ -82,6 +92,11 @@ func HTJ2KNewProgressiveDecoder(src []byte) (*jpeg2000.ProgressiveDecoder, []uin
 		return nil, nil, fmt.Errorf("htj2k: %w", err)
 	}
 
+	// The decoder itself reads only the main header. It is refused here because
+	// the packets to feed it cannot be extracted from such a chunk either.
+	if err := htj2kCheckPackets(codestream); err != nil {
+		return nil, nil, err
+	}
 	decoder, err := jpeg2000.NewProgressiveDecoderFromCodestream(codestream)
 	if err != nil {
 		return nil, nil, fmt.Errorf("htj2k: progressive decoder init failed: %w", err)
@@ -113,6 +128,9 @@ func HTJ2KDecompressFloat(src []byte, channels []HTJ2KChannelInfo) (*jpeg2000.Fl
 	}
 
 	codestream := src[headerSize:]
+	if err := htj2kCheckPixels(codestream); err != nil {
+		return nil, nil, err
+	}
 	img, err := jpeg2000.DecodeFloat(bytes.NewReader(codestream))
 	if err != nil {
 		return nil, nil, fmt.Errorf("htj2k: jpeg2000 float decode failed: %w", err)

@@ -385,7 +385,7 @@ emit_levels tiled_rip_up -r -u
 # built. The control is that the reference decodes what it wrote: uncompressed
 # rewrites of the HTJ2K file and of its source must be the same bytes.
 emit_htj2k() {
-	local comp=$1 src=$OUT/grad_half_none.exr name=grad_half_$1
+	local comp=$1 src=$2 name=$3
 	local scratch none_size this_size
 	scratch=$(mktemp -d)
 
@@ -405,12 +405,21 @@ emit_htj2k() {
 			"($none_size b); the chunks were stored raw." >&2
 		exit 1
 	fi
-	echo "  $name (71x40 half)"
+	echo "  $name"
 }
 
 echo "generating HTJ2K fixtures"
-emit_htj2k htj2k256
-emit_htj2k htj2k32
+emit_htj2k htj2k256 "$OUT/grad_half_none.exr" grad_half_htj2k256
+emit_htj2k htj2k32 "$OUT/grad_half_none.exr" grad_half_htj2k32
+
+# Constant color. OpenEXR 3.5 divides every tile into one tile-part per
+# resolution, and here all but the first hold only empty packets, which the
+# reader must not mistake for data it cannot decode. The colors are repeated in
+# TestHTJ2KConstantColorTilePartsRead.
+CONST_DIR=$(mktemp -d)
+oiiotool --pattern constant:color=0.5,0.25,0.125,1 64x40 4 -d half \
+	--compression none -o "$CONST_DIR/constant.exr"
+emit_htj2k htj2k32 "$CONST_DIR/constant.exr" constant_half_htj2k32
 
 # PIZ with channels that hold fewer rows than the image has.
 #
