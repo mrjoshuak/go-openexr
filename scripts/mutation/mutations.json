@@ -3430,6 +3430,45 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-decodeinto-empty-input-is-success",
+      "codec": "PIZ/huffman",
+      "description": "FastHufDecoder.DecodeInto returns nil for no input and a non-empty buffer, leaving the buffer unwritten",
+      "spec": "docs/CONFORMANCE.md rule 4: a decoder fills what it was asked for or returns an error. The reference has no function of this shape; its nearest answer is internal_huf_decompress, `if (nCompressed < 20) { if (nRaw != 0) return EXR_ERR_INVALID_ARGUMENT; return EXR_ERR_SUCCESS; }`, run by scripts/hufref as the vectors \"no block, two wanted\" and \"no block, nothing wanted\". DecodeIntoWithBits, which the codecs call, already returned ErrHuffmanCorrupted here.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t// No bytes cannot fill a buffer, and nil would say they had.\n\tif len(data) == 0 {\n\t\treturn ErrHuffmanCorrupted\n\t}\n",
+          "new": "\tif len(data) == 0 {\n\t\treturn nil\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderDecodeInto"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderLongCodes"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderShortDecodeIsAnError"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderEmptyInputIsAnError"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

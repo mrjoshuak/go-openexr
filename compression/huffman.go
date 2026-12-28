@@ -895,8 +895,12 @@ func (d *FastHufDecoder) Decode(data []byte, numValues int) ([]uint16, error) {
 // The result buffer must have capacity for numValues elements.
 func (d *FastHufDecoder) DecodeInto(data []byte, result []uint16) error {
 	numValues := len(result)
-	if len(data) == 0 || numValues == 0 {
+	if numValues == 0 {
 		return nil
+	}
+	// No bytes cannot fill a buffer, and nil would say they had.
+	if len(data) == 0 {
+		return ErrHuffmanCorrupted
 	}
 
 	if d.maxLen == 0 {
