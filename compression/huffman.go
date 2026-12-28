@@ -1187,7 +1187,9 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 	buffer, bitsInBuffer = read64()
 	bufferBack, bitsInBack = read64()
 
-	// Main decode loop - stop when we've consumed nBits or filled result
+	// Main decode loop - stop when we've consumed nBits or filled result.
+	// Stopping at the last value leaves declared bits after it unread;
+	// huffman_trailing_bits_test.go has what that accepts and why.
 	for resultIdx < numValues && bitsRemaining > 0 {
 		// Refill from bufferBack when we've consumed enough bits. A transfer that
 		// drains bufferBack can leave less than a whole code in front while more

@@ -3591,6 +3591,57 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-bits-after-the-last-value-refused",
+      "codec": "PIZ/huffman",
+      "description": "Declared bits left over after the last value make the block an error, where the decoder stops at the last value and returns it",
+      "spec": "docs/CONFORMANCE.md rule 3: a file a conforming reader recovers is recovered here. OpenEXR internal_huf.c, fasthuf_decode: the loop is `while (dstIdx < numDstElems)`, and after it the only test is `numSrcBits != 0`, a count of the bits not yet loaded into its two 64-bit words, so it does not decode what follows the last value and refuses it only when there is more of it than those words hold. Run through the reference by scripts/hufref at v3.4.0 and v3.5.5, for a block of more than 128 bits: with one more value, one or both padding bits counted, the start of a code, a run code with none or half of its count, a run of zero followed by one more value, or a run of three left over, fasthuf_decode returns the values asked for and hufDecode returns an error; with a run of zero or two left over both return the values; with 160 bits left over both return an error. This decoder returns the values asked for in every one of those cases, and in the same cases for a block of 128 bits or fewer, which only hufDecode reads. The mutation is the smallest change that refuses them: it is stricter than hufDecode, which accepts a run of zero.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t// The caller hands in a pooled buffer, so what was not written is another\n\t// chunk's data.\n\tif resultIdx != numValues {\n",
+          "new": "\t// The caller hands in a pooled buffer, so what was not written is another\n\t// chunk's data.\n\tif resultIdx != numValues || bitsRemaining > 0 {\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderShortDecodeIsAnError"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderReadsLongCodesAtEveryAlignment"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderRunOfZeroIsNoRun"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZCompressDecompressSimple"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderStopsAtTheLastValue"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderDoesNotReadARunAfterTheLastValue"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }
