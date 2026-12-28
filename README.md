@@ -80,7 +80,7 @@ go-openexr implements the complete [OpenEXR specification](https://openexr.com/)
 | Luminance/Chroma (YC)                      | ✅ Complete                                |
 | Multi-view/Stereo                          | ✅ Complete                                |
 
-Files produced by go-openexr are checked against the OpenEXR reference implementation itself: the conformance suite compares pixels sample for sample with what OpenImageIO's `oiiotool` reads from the same file, in both directions. The [compression support matrix](#compression-support) records the per-codec detail; every row is now covered in both directions.
+Files produced by go-openexr are checked against the OpenEXR reference implementation itself: the conformance suite compares pixels sample for sample with what OpenImageIO's `oiiotool` reads from the same file, in both directions. The [compression support matrix](#compression-support) records the per-codec detail, including the HTJ2K files this library refuses to read.
 
 ## Highlights
 
@@ -147,10 +147,10 @@ a pure Go JPEG 2000 codec whose output OpenJPH and OpenJPEG both decode exactly.
 
 ## Compression support
 
-Every codec is verified in the write direction — the reference reads what we
-write — and every codec but HTJ2K is verified in the read direction too. The one
-exception is stated in the table rather than omitted from it: OpenImageIO cannot
-write an HTJ2K EXR, so no reference-written file exists to read.
+Every codec is verified in both directions: the reference reads what we write,
+and we read what the reference writes. The exception is HTJ2K, where some
+reference-written files are refused with an error; the table and the HTJ2K
+section below say which.
 
 `scripts/validate.sh` re-runs the whole matrix on each release. Comparisons are
 against the OpenEXR reference implementation via OpenImageIO's `oiiotool`,
@@ -167,9 +167,9 @@ derived from the format for a lossy one.
 | PXR24         | verified, every sample               | verified (half/uint exact, float within the 24-bit bound) |
 | B44 / B44A    | verified, every sample               | verified via oiiotool                                     |
 | DWAA / DWAB   | verified, every sample               | verified (96 cases)                                       |
-| HTJ2K (UINT)  | no reference file exists (see below) | verified, bit-identical                                   |
-| HTJ2K (FLOAT) | no reference file exists (see below) | verified, bit-identical                                   |
-| HTJ2K (HALF)  | no reference file exists (see below) | verified, bit-identical                                   |
+| HTJ2K (UINT)  | refused with an error (see below)    | verified, bit-identical                                   |
+| HTJ2K (FLOAT) | OpenEXR 3.4 exact, 3.5 refused       | verified, bit-identical                                   |
+| HTJ2K (HALF)  | OpenEXR 3.4 exact, 3.5 refused       | verified, bit-identical                                   |
 
 None, RLE, ZIPS, ZIP and PIZ are covered in **both** directions by
 `exr/conformance_test.go` over `exr/testdata/conformance/`. The read side is
@@ -186,24 +186,41 @@ exactly, since the format stores them uncompressed. PXR24 write-side coverage co
 and uint bit-identically and float against the bound implied by keeping 24 of
 32 float bits.
 
-**HTJ2K is verified in the write direction only, and the asymmetry is real.**
-OpenImageIO 3.1.16 cannot *write* an HTJ2K EXR, so no reference-written file
-exists for us to read — which is why those cells say so rather than claiming a
-check that cannot be performed. What is verified: we write all six combinations
-(half, float and uint at both block sizes) and the reference reads every one
-bit-identically against its uncompressed twin, held to the same standard as ZIP
-or PIZ with no tolerance.
+**HTJ2K is verified in the write direction, and reads only part of what OpenEXR
+writes.** We write all six combinations (half, float and uint at both block
+sizes) and the reference reads every one bit-identically against its
+uncompressed twin, held to the same standard as ZIP or PIZ with no tolerance.
 
-The read direction is covered one level down instead. go-jpeg2000's own gate
-decodes codestreams written by OpenJPH — the library OpenEXR 3.4+ uses for
-HTJ2K — bit-exactly. That establishes the codestream reader against a reference;
-it does not establish the EXR-container read path, because nothing can produce
-that fixture.
+For the read direction the gate has OpenEXR's own `exrmetrics` write the same six
+combinations, and compares our reading with the reference's, bit for bit.
+Measured against two releases:
 
-This required go-jpeg2000 v1.5.0. Earlier versions could not emit a codestream
+| Written by    | HALF    | FLOAT   | UINT    |
+| ------------- | ------- | ------- | ------- |
+| OpenEXR 3.4.0 | exact   | exact   | refused |
+| OpenEXR 3.5.5 | refused | refused | refused |
+
+A refused file returns an error wrapping `compression.ErrHTJ2KUnsupported`, which
+means the file is valid and this library cannot decode it. It is never returned
+as wrong pixels. Four kinds of file are refused:
+
+- **Tiles divided into tile-parts**, which is how OpenEXR 3.5 writes every HTJ2K
+  chunk. go-jpeg2000 reads only the first part of each tile, so these are refused
+  until go-jpeg2000 1.6.0. Chunks of a single constant color lose nothing by it
+  and do read.
+- **UINT channels.** OpenEXR stores them as plain 32-bit integers, and
+  go-jpeg2000 cannot return integers that wide. UINT files written by this
+  library use a different, equally valid form and read back exactly.
+- **HALF channels mixed with FLOAT or UINT** in one part.
+- **Subsampled channels.**
+
+To read such a file here, rewrite it with another compression, for example
+`exrmetrics --convert -z zip in.exr -o out.exr`.
+
+Writing HTJ2K required go-jpeg2000 v1.5.0. Earlier versions could not emit a codestream
 OpenJPH would accept: v1.3.0 ignored `HighThroughput` in `EncodeHalf`/
 `EncodeFloat`, so Rsiz bit 14 was never set, and wrote the NLT segment short.
-`scripts/validate.sh` waives these rows for a build resolved at exactly v1.3.0
+`scripts/validate.sh` waives the write rows for a build resolved at exactly v1.3.0
 and gates them for every other version. If a waived row passes anyway, the
 script says so, so the waiver cannot outlive the defect it was granted for.
 
@@ -231,9 +248,9 @@ why round-trip tests alone are not sufficient.
 ## Status
 
 **Production Ready** — This project implements the OpenEXR specification. Every
-compression type is verified against the reference implementation in both
-directions; [ROADMAP.md](ROADMAP.md) lists what is implemented but not yet
-verified that way.
+compression type is verified against the reference implementation, with the
+limits on reading HTJ2K [stated above](#compression-support);
+[ROADMAP.md](ROADMAP.md) lists what is implemented but not yet verified that way.
 
 - 11 compression methods across 12 IDs (None, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA, DWAB, HTJ2K256, HTJ2K32)
 - Deep scanline and tiled images

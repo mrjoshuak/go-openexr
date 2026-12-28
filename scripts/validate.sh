@@ -138,6 +138,8 @@ skip() {
 	fi
 }
 note() { printf '  ..   - %s\n' "$*"; }
+# gap records something this run could not measure, and why. It does not fail.
+gap() { printf '  gap  - %s\n' "$*"; }
 section() { printf '\n=== %s ===\n' "$*"; }
 
 echo "go-openexr validation gate"
@@ -3093,6 +3095,99 @@ else
 fi
 
 
+# ---------------------------------------------------------------------------
+# 11. The read direction for HTJ2K.
+#
+#     Section 4 asks the reference to read the HTJ2K files this library writes.
+#     This asks the opposite, and neither answers for the other: OpenEXR stores
+#     a UINT channel as plain integers where this library puts it under a point
+#     transform, so files that passed section 4 said nothing about a reading
+#     that returned 1221703456 for 429497 and no error.
+#
+#     exrmetrics writes each file from section 4's uncompressed fixture, then
+#     rewrites it uncompressed. That second file is the reference's own reading
+#     of the first, and scripts/exrscancmp compares it with this library's, bit
+#     for bit.
+#
+#     A row passes if every sample is exact, or if the read is refused with
+#     ErrHTJ2KUnsupported: this library may say it cannot decode a file, and may
+#     not return wrong samples or call a valid file corrupt. Which files are
+#     refused depends on the OpenEXR that wrote them, since 3.5 divides its
+#     tiles into tile-parts and 3.4 does not, so the counts are reported.
+# ---------------------------------------------------------------------------
+section "external oracle (HTJ2K read direction: the reference writes, this library reads)"
+
+if ! command -v exrmetrics >/dev/null 2>&1; then
+	gap "HTJ2K read direction: exrmetrics is not installed (brew install openexr)"
+elif [ "$build_ok" = "0" ]; then
+	skip "HTJ2K read direction (build failed)"
+elif [[ "$(exrmetrics --help 2>&1)" != *htj2k32* ]]; then
+	gap "HTJ2K read direction: this exrmetrics cannot write HTJ2K; OpenEXR 3.4 is the first that can"
+elif [ ! -s "${FIX:-}/wr_half_none.exr" ]; then
+	gap "HTJ2K read direction: section 4 wrote no uncompressed fixtures to start from"
+else
+	HTDIR="$WORK/htj2kread"
+	mkdir -p "$HTDIR"
+	SCANCMP="$WORK/exrscancmp"
+
+	if ! go build -o "$SCANCMP" ./scripts/exrscancmp/ 2>"$HTDIR/build.err"; then
+		fail "could not build scripts/exrscancmp: $(head -1 "$HTDIR/build.err")"
+	else
+		note "$(exrmetrics --version 2>/dev/null | head -1)"
+		ht_exact=0
+		ht_refused=0
+		for type in half float uint; do
+			for codec in htj2k256 htj2k32; do
+				row="read $type $codec"
+				htfile="$HTDIR/${type}_$codec.exr"
+				ref="$HTDIR/${type}_$codec.ref.exr"
+				if ! exrmetrics --convert -z "$codec" "$FIX/wr_${type}_none.exr" -o "$htfile" >/dev/null 2>"$HTDIR/err" ||
+					! exrmetrics --convert -z none "$htfile" -o "$ref" >/dev/null 2>"$HTDIR/err"; then
+					fail "$row: the reference could not write the file or read it back: $(head -1 "$HTDIR/err" | cut -c1-110)"
+					continue
+				fi
+				# A chunk that did not shrink is stored raw, and the codec
+				# would never run.
+				if [ "$(wc -c <"$htfile")" -ge "$(wc -c <"$ref")" ]; then
+					fail "$row: the reference's file is no smaller than uncompressed; HTJ2K was not exercised"
+					continue
+				fi
+				if ! verdict=$("$SCANCMP" "$ref" "$htfile" 2>"$HTDIR/err"); then
+					fail "$row: nothing was compared: $(head -1 "$HTDIR/err" | cut -c1-110)"
+					continue
+				fi
+				case "$verdict" in
+				"exact "*)
+					ht_exact=$((ht_exact + 1))
+					pass "$row: bit-identical to the reference's own reading (${verdict#exact } samples)"
+					;;
+				"unsupported "*)
+					ht_refused=$((ht_refused + 1))
+					pass "$row: refused, not misread: $(printf '%s' "${verdict##*cannot decode: }" | cut -d';' -f1)"
+					;;
+				*) fail "$row: this library misread, or failed on, a file the reference wrote: $(printf '%s' "$verdict" | cut -c1-160)" ;;
+				esac
+			done
+		done
+		note "HTJ2K files the reference wrote: $ht_exact read exactly, $ht_refused refused as unsupported"
+
+		# ---- signal: a wrong sample must be reported as one, and a damaged
+		# file must not pass for an unsupported one.
+		if [ -s "$HTDIR/half_htj2k32.ref.exr" ]; then
+			if "$SCANCMP" "$HTDIR/half_htj2k32.ref.exr" "$FIX/wr_half_b44.exr" 2>/dev/null | grep -q '^differ '; then
+				pass "HTJ2K read signal check: the comparison reports samples that differ"
+			else
+				fail "HTJ2K read signal check: a B44 file, which is lossy, was not reported as differing"
+			fi
+			head -c "$(($(wc -c <"$HTDIR/half_htj2k32.exr") / 2))" "$HTDIR/half_htj2k32.exr" >"$HTDIR/cut.exr"
+			if "$SCANCMP" "$HTDIR/half_htj2k32.ref.exr" "$HTDIR/cut.exr" 2>/dev/null | grep -q '^error '; then
+				pass "HTJ2K read signal check: a truncated file is an error, not an unsupported one"
+			else
+				fail "HTJ2K read signal check: a truncated file was not reported as an error"
+			fi
+		fi
+	fi
+fi
 
 section "result"
 echo "checks run: $checked, failures: $failures, skipped: $skips"
