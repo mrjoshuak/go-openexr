@@ -331,7 +331,7 @@ func TestFastHufDecoderResetWithBoundsEdgeCases(t *testing.T) {
 	}
 
 	// Test with negative minIdx
-	lengths := []int{0, 0, 3, 0, 2}
+	lengths := []int{0, 0, 2, 0, 2}
 	if err := d.ResetWithBounds(lengths, -1, 4); err != nil {
 		t.Errorf("ResetWithBounds failed: %v", err)
 	}

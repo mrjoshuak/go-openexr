@@ -3469,6 +3469,53 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-code-lengths-not-a-prefix-code-accepted",
+      "codec": "PIZ/huffman",
+      "description": "The decoder builds its tables from code lengths that are not a prefix code and decodes what it can",
+      "spec": "OpenEXR internal_huf.c. hufCanonicalCodeTable numbers the codes from the longest length down, `nc = ((c + n[i]) >> 1)`, which yields a prefix code only when each length above the shortest ends on an even number and the shortest fits its bits. hufBuildDecTable refuses a code too large for its length (`if (c >> l) return EXR_ERR_CORRUPT_CHUNK`) and a collision that involves a code of 14 bits or fewer (`if (pl->len || pl->p)`, `if (pl->len)`); it does not see a collision between two longer codes, and fasthuf_initialize checks neither. Run through the reference by scripts/hufref: of the five kinds of faulty book among the vectors, none is read the same way by both decoders, and each decoder refuses at least one that the other reads. A stream under such a book has no one meaning, so decoding it is a guess (docs/CONFORMANCE.md rule 4).",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\tif counts[i] > 0 && (odd || end > 1<<uint(i)) {\n\t\t\treturn false\n\t\t}\n",
+          "new": ""
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderResetWithBoundsEdgeCases"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderLongCodes"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZCompressDecompressSimple"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderRefusesWhatIsNotAPrefixCode"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestHufStartingCodesKnowsAPrefixCode"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

@@ -385,7 +385,7 @@ func PutFastHufDecoder(d *FastHufDecoder) {
 }
 
 // Reset reinitializes the decoder with new code lengths, reusing allocated memory.
-// Returns an error if the code lengths would produce invalid table indices.
+// Returns ErrHuffmanInvalidCode if the code lengths are not a prefix code.
 func (d *FastHufDecoder) Reset(codeLengths []int) error {
 	// Clear only the used portion of the table (much faster than clearing all 16K entries).
 	// Entry 0 goes even when it is the only one used, which leaves maxTableIdx at 0.
@@ -421,7 +421,9 @@ func (d *FastHufDecoder) Reset(codeLengths []int) error {
 	}
 
 	// Generate canonical codes using pre-allocated buffers
-	d.generateCanonicalCodesReuse(codes[:numSymbols], codeLengths, maxLen)
+	if !d.generateCanonicalCodesReuse(codes[:numSymbols], codeLengths, maxLen) {
+		return ErrHuffmanInvalidCode
+	}
 
 	// Build separate symbol and length tables
 	for symbol, c := range codes[:numSymbols] {
@@ -479,7 +481,7 @@ func (d *FastHufDecoder) Reset(codeLengths []int) error {
 
 // ResetWithBounds reinitializes the decoder with new code lengths, only examining [minIdx, maxIdx].
 // This is much faster than Reset when most code lengths are zero (typical for PIZ).
-// Returns an error if the code lengths would produce invalid table indices.
+// Returns ErrHuffmanInvalidCode if the code lengths are not a prefix code.
 func (d *FastHufDecoder) ResetWithBounds(codeLengths []int, minIdx, maxIdx int) error {
 	// Clear only the used portion of the table, entry 0 included (see Reset).
 	for i := 0; i <= d.maxTableIdx; i++ {
@@ -532,13 +534,9 @@ func (d *FastHufDecoder) ResetWithBounds(codeLengths []int, minIdx, maxIdx int) 
 		}
 	}
 
-	// Compute starting codes from longest to shortest (OpenEXR algorithm).
-	// After the loop, nextCode[i] holds the starting code for length i.
-	c := uint64(0)
-	for i := maxLen; i > 0; i-- {
-		nc := (c + nextCode[i]) >> 1
-		nextCode[i] = c
-		c = nc
+	// After this, nextCode[i] holds the starting code for length i.
+	if !hufStartingCodes(nextCode, maxLen) {
+		return ErrHuffmanInvalidCode
 	}
 
 	// Build tables - only process symbols in valid range
@@ -601,7 +599,8 @@ func (d *FastHufDecoder) ResetWithBounds(codeLengths []int, minIdx, maxIdx int) 
 // generateCanonicalCodesReuse generates canonical Huffman codes using pre-allocated buffers.
 // Uses the OpenEXR canonical code assignment algorithm which computes
 // starting codes from longest to shortest code length.
-func (d *FastHufDecoder) generateCanonicalCodesReuse(codes []huffmanCode, lengths []int, maxLen int) {
+// It reports whether the lengths make a prefix code; see hufStartingCodes.
+func (d *FastHufDecoder) generateCanonicalCodesReuse(codes []huffmanCode, lengths []int, maxLen int) bool {
 	// Use pre-allocated nextCode buffer for counts, then starting codes
 	nextCode := d.nextCode
 	if len(nextCode) <= maxLen+1 {
@@ -619,13 +618,9 @@ func (d *FastHufDecoder) generateCanonicalCodesReuse(codes []huffmanCode, length
 		}
 	}
 
-	// Compute starting codes from longest to shortest (OpenEXR algorithm).
-	// After the loop, nextCode[i] holds the starting code for length i.
-	c := uint64(0)
-	for i := maxLen; i > 0; i-- {
-		nc := (c + nextCode[i]) >> 1
-		nextCode[i] = c
-		c = nc
+	// After this, nextCode[i] holds the starting code for length i.
+	if !hufStartingCodes(nextCode, maxLen) {
+		return false
 	}
 
 	// Assign codes to symbols in symbol order
@@ -635,6 +630,33 @@ func (d *FastHufDecoder) generateCanonicalCodesReuse(codes []huffmanCode, length
 			nextCode[length]++
 		}
 	}
+	return true
+}
+
+// hufStartingCodes turns counts[i], how many codes have length i, into the
+// first code of that length. The rule is the reference's
+// (hufCanonicalCodeTable): from the longest length down, each length starts at
+// half of where the one before it ended, rounded down.
+//
+// It reports whether what comes out is a prefix code, which the decoder needs
+// and the rule does not promise. Where a length ends on an odd number, the
+// rounding starts the next shorter code inside the last longer one; and a
+// length can be given more codes than its bits can number. Every code book an
+// encoder builds from a Huffman tree passes, and so does one that leaves codes
+// unused.
+func hufStartingCodes(counts []uint64, maxLen int) bool {
+	c := uint64(0)
+	odd := false
+	for i := maxLen; i > 0; i-- {
+		end := c + counts[i]
+		if counts[i] > 0 && (odd || end > 1<<uint(i)) {
+			return false
+		}
+		odd = odd || end&1 != 0
+		counts[i] = c
+		c = end >> 1
+	}
+	return true
 }
 
 // NewHuffmanDecoder creates a decoder from code lengths
