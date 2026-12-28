@@ -3266,6 +3266,49 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "htj2k-uint-plain-integers",
+      "codec": "HTJ2K",
+      "description": "a UINT channel the reference wrote is decoded as float32 numbers and the bits of those are returned as its samples, with no error: 429497 reads as 1221703456",
+      "spec": "OpenEXR internal_ht.cpp, 3.4.0 and 3.5.5: the encoder sets NLT type 3 on every component except a UINT one, which it declares unsigned. go-jpeg2000's DecodeFloat returns bit patterns only for a component under NLT, and numbers for the rest. This library writes UINT under NLT, so no round trip can see it.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/htj2k_uint.go",
+          "count": 1,
+          "old": "\tif !hasUint {\n",
+          "new": "\tif !hasUint || len(cs) >= 0 {\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KCompressUintChannel"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KTilePartsAreRefused"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestHTJ2KIsSupported"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHTJ2KUintNeedsThePointTransform"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestHTJ2KReferenceUintReadIsAnError"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

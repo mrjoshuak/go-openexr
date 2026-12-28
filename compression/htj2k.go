@@ -532,6 +532,9 @@ func HTJ2KDecompress(src []byte, expectedSize int, channels []HTJ2KChannelInfo) 
 	codestream := src[headerSize:]
 
 	allHalf, _ := htj2kAllHalf(channels)
+	if err := htj2kCheckUint(codestream, channels, channelMap); err != nil {
+		return nil, err
+	}
 	if err := htj2kCheckPixels(codestream); err != nil {
 		return nil, err
 	}

@@ -128,6 +128,9 @@ func HTJ2KDecompressFloat(src []byte, channels []HTJ2KChannelInfo) (*jpeg2000.Fl
 	}
 
 	codestream := src[headerSize:]
+	if err := htj2kCheckUint(codestream, channels, channelMap); err != nil {
+		return nil, nil, err
+	}
 	if err := htj2kCheckPixels(codestream); err != nil {
 		return nil, nil, err
 	}

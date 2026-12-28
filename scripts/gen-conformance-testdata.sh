@@ -421,6 +421,14 @@ oiiotool --pattern constant:color=0.5,0.25,0.125,1 64x40 4 -d half \
 	--compression none -o "$CONST_DIR/constant.exr"
 emit_htj2k htj2k32 "$CONST_DIR/constant.exr" constant_half_htj2k32
 
+# UINT, which the reader refuses: OpenEXR stores it as plain integers, and
+# go-jpeg2000 cannot hand those back. It is constant because OpenEXR 3.5 divides
+# its tiles, and a constant chunk is the only divided kind that gets past the
+# tile-part check to be refused for being UINT.
+oiiotool --pattern constant:color=0.0001,0.00005,0 71x40 3 --chnames R,G,B \
+	-d uint32 --compression none -o "$CONST_DIR/constant_uint.exr"
+emit_htj2k htj2k32 "$CONST_DIR/constant_uint.exr" constant_uint_htj2k32
+
 # PIZ with channels that hold fewer rows than the image has.
 #
 # A luminance/chroma image keeps its chroma channels at half resolution: a

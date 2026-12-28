@@ -20,14 +20,7 @@ import (
 var errHTJ2KTileParts = fmt.Errorf("%w: it divides a tile into tile-parts, as OpenEXR 3.5 writes it; "+
 	"rewrite the file with another compression, such as ZIP, to read it", ErrHTJ2KUnsupported)
 
-// JPEG 2000 markers the tile-part walk needs (ISO/IEC 15444-1 Table A.2).
-const (
-	j2kSOC = 0xFF4F
-	j2kSOT = 0xFF90
-	j2kSOD = 0xFF93
-
-	j2kSOTSize = 12 // the SOT marker and its segment
-)
+const j2kSOTSize = 12 // the SOT marker and its segment
 
 var j2kEOC = []byte{0xFF, 0xD9}
 
@@ -53,13 +46,11 @@ func htj2kCheckPackets(codestream []byte) error {
 // allowEmpty has it look at a later tile-part's data up to the first byte that
 // is not zero. A header it cannot follow is ErrHTJ2KCorrupted.
 func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
-	if len(cs) < 2 || binary.BigEndian.Uint16(cs) != j2kSOC {
-		return ErrHTJ2KCorrupted
-	}
-	pos, ok := j2kFindMarker(cs, 2, j2kSOT)
+	header, ok := j2kMainHeader(cs)
 	if !ok {
 		return ErrHTJ2KCorrupted
 	}
+	pos := 2 + len(header)
 
 	declared, seen := 0, 0 // tile-parts the TNsot fields promise, and those present
 	prevTile, prevPart := -1, 0
@@ -113,26 +104,6 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 		return ErrHTJ2KCorrupted // a tile-part the headers promise is missing
 	}
 	return nil
-}
-
-// j2kFindMarker steps over whole marker segments from pos until it reaches
-// marker, and returns its offset.
-func j2kFindMarker(cs []byte, pos int, marker uint16) (int, bool) {
-	for pos+2 <= len(cs) {
-		m := binary.BigEndian.Uint16(cs[pos:])
-		if m == marker {
-			return pos, true
-		}
-		if m>>8 != 0xFF || pos+4 > len(cs) {
-			return 0, false
-		}
-		n := int(binary.BigEndian.Uint16(cs[pos+2:]))
-		if n < 2 {
-			return 0, false
-		}
-		pos += 2 + n
-	}
-	return 0, false
 }
 
 // j2kOnlyEmptyPackets reports whether tile-part data is nothing but empty
