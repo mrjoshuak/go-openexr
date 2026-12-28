@@ -2829,7 +2829,7 @@
       "id": "zip-tile-passes-dropped",
       "codec": "ZIP",
       "description": "Tiled ZIP skips the byte reordering and the predictor, in the writer and the reader",
-      "spec": "ImfZip.cpp reorders the bytes of a chunk into even and odd halves and applies the predictor before deflate, and undoes both on read. A stream without them inflates to the right size, so no reader reports an error and every sample is wrong. exr/testdata/tiled.exr was such a file: the reference read it as noise with 325 NaNs, and the tests that read it did not look.",
+      "spec": "ImfZip.cpp reorders the bytes of a chunk into even and odd halves and applies the predictor before deflate, and undoes both on read. A stream with these passes missing or wrong still inflates to the right size, so no reader reports an error and every sample is wrong. exr/testdata/tiled.exr, written by v1.0.0, had them in the opposite order and without the predictor's bias of 128: the reference read it as noise with 325 NaNs, and the tests that read it did not look.",
       "symmetric": true,
       "edits": [
         {
