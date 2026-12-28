@@ -490,78 +490,8 @@ func pizDecompressInternal(data []byte, width, height, numChannels int, decBuf *
 	}
 
 	huffBlock := data[pos : pos+int(huffSize)]
-
-	// Read 20-byte Huffman header
-	if len(huffBlock) < 20 {
+	if len(huffBlock) < hufBlockHeaderSize {
 		return nil, ErrPIZCorrupted
-	}
-	im := binary.LittleEndian.Uint32(huffBlock[0:])
-	iM := binary.LittleEndian.Uint32(huffBlock[4:])
-	tableLength := binary.LittleEndian.Uint32(huffBlock[8:])
-	nBits := binary.LittleEndian.Uint32(huffBlock[12:])
-	// reserved := binary.LittleEndian.Uint32(huffBlock[16:])  // ignored
-
-	if debugPIZ {
-		println("PIZ Huffman header: im=", im, "iM=", iM, "tableLength=", tableLength, "nBits=", nBits)
-		println("  huffBlock len=", len(huffBlock))
-		// Print first 40 bytes of huffBlock
-		print("  First 40 bytes: ")
-		for i := 0; i < 40 && i < len(huffBlock); i++ {
-			print(huffBlock[i], " ")
-		}
-		println()
-	}
-
-	if im >= hufEncSize || iM >= hufEncSize {
-		if debugPIZ {
-			println("  ERROR: im or iM out of range")
-		}
-		return nil, ErrPIZCorrupted
-	}
-
-	huffTableData := huffBlock[20:]
-
-	// Unpack Huffman table (6-bit code lengths with zero-run encoding)
-	// Table only contains codes from im to iM
-	codeLengths, tableBytes, err := unpackHufTableRange(huffTableData, int(im), int(iM))
-	if err != nil {
-		if debugPIZ {
-			println("  ERROR unpacking Huffman table:", err.Error())
-		}
-		return nil, err
-	}
-
-	if debugPIZ {
-		println("  Unpacked Huffman table: tableBytes=", tableBytes, "codeLengths len=", len(codeLengths))
-		// Count non-zero code lengths
-		nonZero := 0
-		for _, l := range codeLengths {
-			if l > 0 {
-				nonZero++
-			}
-		}
-		println("  Non-zero code lengths:", nonZero)
-		// Check if RLE symbol has a code
-		if int(iM) < len(codeLengths) {
-			println("  RLE symbol (", iM, ") code length:", codeLengths[iM])
-		}
-	}
-
-	// Build pooled Huffman decoder - use bounded version since we know im/iM range
-	decoder, err := GetFastHufDecoderWithBounds(codeLengths, int(im), int(iM))
-	if err != nil {
-		if debugPIZ {
-			println("  ERROR building Huffman decoder:", err.Error())
-		}
-		return nil, err
-	}
-	defer PutFastHufDecoder(decoder)
-
-	// Decode Huffman data - starts after the table
-	huffmanData := huffTableData[tableBytes:]
-	if debugPIZ {
-		println("  Huffman data offset:", tableBytes, "len:", len(huffmanData))
-		println("  expectedValues:", expectedValues, "nBits:", nBits)
 	}
 
 	// Use pooled decoded buffer, grow if needed
@@ -572,10 +502,9 @@ func pizDecompressInternal(data []byte, width, height, numChannels int, decBuf *
 	}
 	decoded := decBuf.data
 
-	if err := decoder.DecodeIntoWithBits(huffmanData, decoded, int(nBits), int(iM)); err != nil {
-		if debugPIZ {
-			println("  ERROR decoding Huffman data:", err.Error())
-		}
+	// The Huffman block is decoded where DWA's is, so that a check made on a
+	// block is made for every caller; see hufDecompressInto.
+	if err := hufDecompressInto(huffBlock, decoded); err != nil {
 		return nil, err
 	}
 

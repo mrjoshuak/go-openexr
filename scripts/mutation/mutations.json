@@ -3387,6 +3387,49 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "piz-huffman-block-parsed-without-length-check",
+      "codec": "PIZ/huffman",
+      "description": "PIZDecompress and PIZDecompressBytes parse the Huffman block themselves and never ask whether the stream its header declares is all there",
+      "spec": "OpenEXR internal_huf.c, internal_huf_decompress, before either decoder runs: `nBytes = (((uint64_t) (nBits) + 7)) / 8; if (hufInfoBlockSize + nBytes > nCompressed) return EXR_ERR_OUT_OF_MEMORY;`, then on the hufDecode path `if (nBits > 8 * nLeft) return EXR_ERR_CORRUPT_CHUNK;` and on the fast path the same test of the table's length plus nBytes. Run through the reference by scripts/hufref for a block declaring 1, 8 and 64 bits more than it has and for 2^20 and 2^32-1: every one is refused on every path. hufDecompressInto makes the check; this mutation puts back the second copy of the parsing that did not.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/piz.go",
+          "count": 1,
+          "old": "\tif err := hufDecompressInto(huffBlock, decoded); err != nil {\n\t\treturn nil, err\n\t}\n",
+          "new": "\tim := binary.LittleEndian.Uint32(huffBlock[0:])\n\tiM := binary.LittleEndian.Uint32(huffBlock[4:])\n\tnBits := binary.LittleEndian.Uint32(huffBlock[12:])\n\tif im >= hufEncSize || iM >= hufEncSize {\n\t\treturn nil, ErrPIZCorrupted\n\t}\n\tcodeLengths, tableBytes, err := unpackHufTableRange(huffBlock[20:], int(im), int(iM))\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdecoder, err := GetFastHufDecoderWithBounds(codeLengths, int(im), int(iM))\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer PutFastHufDecoder(decoder)\n\tif err := decoder.DecodeIntoWithBits(huffBlock[20+tableBytes:], decoded, int(nBits), int(iM)); err != nil {\n\t\treturn nil, err\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZDecompressErrors"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZCompressDecompressSimple"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZDecompressBytesMultiChannel"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestHufReferenceVectors"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZDecompressDecodesItsHuffmanBlockAsTheReadersDo"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

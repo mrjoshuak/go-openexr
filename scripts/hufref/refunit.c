@@ -194,9 +194,11 @@ HUFREF_SYM (fast) (
     FastHufDecoder* fhd;
     exr_result_t    rv;
 
+    /* A block of 128 bits or fewer is never the fast decoder's, whatever else
+     * is wrong with it. */
+    if (n >= 20 && readUInt (block + 12) <= 128) return 0;
     if (!before_branch (block, n, nOut, &im, &iM, &nBits, &nBytes, res))
         return 1;
-    if (nBits <= 128) return 0;
 
     fhd = (FastHufDecoder*) calloc (1, sizeof (FastHufDecoder));
     rv  = fasthuf_initialize (&context, fhd, &ptr, n - 20, im, iM, (int) iM);
