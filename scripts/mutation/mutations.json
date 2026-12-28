@@ -3309,6 +3309,45 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-run-past-the-end-cut-short",
+      "codec": "PIZ/huffman",
+      "description": "A run that passes the last value expected is cut off there and the block decodes",
+      "spec": "OpenEXR internal_huf.c, both decoders. hufDecode's getCode: `if (out + cs > oe) return EXR_ERR_CORRUPT_CHUNK;`. fasthuf_decode: `if (dstIdx + (uint64_t) rleCount > numDstElems)` returns EXR_ERR_CORRUPT_CHUNK, \"Symbol run beyond expected output buffer length\". Run through the reference by scripts/hufref for blocks on both sides of the 128-bit threshold that selects the decoder: every one is refused, and a run that ends on the last value is accepted. With no reference path that reads such a block, cutting the run short returns a guess (docs/CONFORMANCE.md rule 4).",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\t\tif runCount > numValues-resultIdx {\n\t\t\t\treturn ErrHuffmanOverflow\n\t\t\t}\n",
+          "new": "\t\t\tif runCount > numValues-resultIdx {\n\t\t\t\trunCount = numValues - resultIdx\n\t\t\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderReadsLongCodesAtEveryAlignment"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderShortDecodeIsAnError"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderRunPastTheEndIsAnError"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

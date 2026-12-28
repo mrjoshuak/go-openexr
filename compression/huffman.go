@@ -13,7 +13,9 @@ import (
 // OpenEXR uses a custom Huffman encoding for 16-bit values.
 
 var (
-	ErrHuffmanCorrupted   = errors.New("compression: corrupted Huffman data")
+	ErrHuffmanCorrupted = errors.New("compression: corrupted Huffman data")
+	// ErrHuffmanOverflow is a block that codes more values than it was said
+	// to hold.
 	ErrHuffmanOverflow    = errors.New("compression: Huffman decode overflow")
 	ErrHuffmanInvalidCode = errors.New("compression: invalid Huffman code (table overflow)")
 )
@@ -1315,8 +1317,10 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 				return ErrHuffmanCorrupted
 			}
 
-			if resultIdx+runCount > numValues {
-				runCount = numValues - resultIdx // Clamp to remaining space
+			// Both of the reference's decoders refuse a run that passes the
+			// last value (scripts/hufref), so no reader recovers this block.
+			if runCount > numValues-resultIdx {
+				return ErrHuffmanOverflow
 			}
 
 			// Repeat previous symbol
