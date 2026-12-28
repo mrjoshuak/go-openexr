@@ -170,8 +170,9 @@ Measured gaps, recorded rather than omitted:
 - `scripts/validate.sh` was run whole on this branch, on macOS arm64 against
   Homebrew OpenEXR 3.5.5 and OpenImageIO 3.2.3: 288 checks, 287 passed, none
   skipped. The one failure is `staticcheck`, whose installed build cannot read
-  Go 1.27's export data and stops before it looks at any code. CI builds
-  OpenEXR 3.4.0 and has not seen this branch.
+  Go 1.27's export data and stops before it looks at any code. The mutation
+  harness ran whole as well: 95 mutations, 309 test runs, every one as its
+  entry declares. CI builds OpenEXR 3.4.0 and has not seen this branch.
 - Go 1.23 and 1.24 were used for `./compression` only.
 - B44 and B44A still refuse a channel with ySampling above 1, in both
   directions, and the multi-part writer refuses one for any codec. The
