@@ -2961,6 +2961,233 @@
       "expect": {
         "added": "killed"
       }
+    },
+    {
+      "id": "piz-subsampled-rows-unrearranged",
+      "codec": "PIZ",
+      "description": "PIZ passes a chunk with a vertically subsampled channel through without regrouping its rows, reading and writing",
+      "spec": "OpenEXR ImfPizCompressor.cpp (3.1), compress and uncompress, and OpenEXRCore internal_piz.c (3.4), internal_exr_apply_piz and internal_exr_undo_piz: the chunk's scanlines are walked in y and a channel is copied to or from its own run of rows only where it has one (`if (modp (y, cd.ys) != 0) continue;`, `if ((cury % curc->y_samples) != 0) continue;`), so PIZ's working buffer holds each channel's rows together and a channel with ySampling n has a row only where y is a multiple of n. The reader and the writer here each gave every channel a row on every scanline, found a subsampled chunk shorter than that, and returned it as it stood: Flowers.exr rewritten as PIZ by OpenEXR 3.5.5 came back with 527,601 of 575,456 Y samples wrong, the file written here from the same samples was read by the reference with 527,607 wrong, and a round trip through this library agreed with itself.",
+      "symmetric": true,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d decoded to %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n",
+          "new": "\tfor _, ch := range channels {\n\t\tif ch.YSampling > 1 {\n\t\t\treturn data, nil\n\t\t}\n\t}\n\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d decoded to %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n"
+        },
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d was given %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n",
+          "new": "\tfor _, ch := range channels {\n\t\tif ch.YSampling > 1 {\n\t\t\treturn data, nil\n\t\t}\n\t}\n\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d was given %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestSubsampledChannelsRoundTrip"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestConformancePizDecodesSubsampledChannels"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformancePizDecodesSubsampledMultiPart"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestPizWritesSubsampledChannels"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestMultiPartPizChunkHoldsSubsampledRows"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestPizRearrangeWalksSampledRows"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "piz-subsampled-rows-unrearranged-read",
+      "codec": "PIZ",
+      "description": "The PIZ reader passes a chunk with a vertically subsampled channel on in channel order",
+      "spec": "OpenEXR ImfPizCompressor.cpp (3.1), compress and uncompress, and OpenEXRCore internal_piz.c (3.4), internal_exr_apply_piz and internal_exr_undo_piz: the chunk's scanlines are walked in y and a channel is copied to or from its own run of rows only where it has one (`if (modp (y, cd.ys) != 0) continue;`, `if ((cury % curc->y_samples) != 0) continue;`), so PIZ's working buffer holds each channel's rows together and a channel with ySampling n has a row only where y is a multiple of n. This is the read half alone, to show the tests of reading do not lean on the writer: files the reference wrote must decode to the samples the reference reads from them.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d decoded to %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n",
+          "new": "\tfor _, ch := range channels {\n\t\tif ch.YSampling > 1 {\n\t\t\treturn data, nil\n\t\t}\n\t}\n\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d decoded to %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestSubsampledChannelsRoundTrip"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestConformancePizDecodesSubsampledChannels"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformancePizDecodesSubsampledMultiPart"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestPizRearrangeWalksSampledRows"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "piz-subsampled-rows-unrearranged-write",
+      "codec": "PIZ",
+      "description": "The PIZ writer compresses a chunk with a vertically subsampled channel in scanline order",
+      "spec": "OpenEXR ImfPizCompressor.cpp (3.1), compress and uncompress, and OpenEXRCore internal_piz.c (3.4), internal_exr_apply_piz and internal_exr_undo_piz: the chunk's scanlines are walked in y and a channel is copied to or from its own run of rows only where it has one (`if (modp (y, cd.ys) != 0) continue;`, `if ((cury % curc->y_samples) != 0) continue;`), so PIZ's working buffer holds each channel's rows together and a channel with ySampling n has a row only where y is a multiple of n. This is the write half alone. The file reads back wrongly through a correct reader, and what PIZ was given is scanlines where it should be channels.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d was given %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n",
+          "new": "\tfor _, ch := range channels {\n\t\tif ch.YSampling > 1 {\n\t\t\treturn data, nil\n\t\t}\n\t}\n\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d was given %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestSubsampledChannelsRoundTrip"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestPizWritesSubsampledChannels"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestMultiPartPizChunkHoldsSubsampledRows"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestPizRearrangeWalksSampledRows"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "piz-rearrange-returns-wrong-size",
+      "codec": "PIZ",
+      "description": "The PIZ row regrouping returns data of the wrong size as it was given, with no error",
+      "spec": "docs/CONFORMANCE.md rule 4: an unrecoverable chunk is an error, never partial or wrong data presented as complete. Both functions ended a size check in `return data` (\"Data is shorter than expected; return as-is to avoid panic\"), which is the line that turned a wrong row count into wrong samples with no error.",
+      "symmetric": true,
+      "edits": [
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d decoded to %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n",
+          "new": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn data, nil\n\t}\n"
+        },
+        {
+          "file": "exr/scanline.go",
+          "count": 1,
+          "old": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn nil, fmt.Errorf(\"%w: PIZ chunk at row %d was given %d bytes and its channels hold %d\",\n\t\t\tErrInvalidChunkSize, startY, len(data), total)\n\t}\n",
+          "new": "\trows, total := pizChunkLayout(channels, width, startY, numLines)\n\tif len(data) != total {\n\t\treturn data, nil\n\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestSubsampledChannelsRoundTrip"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformancePizDecodesSubsampledChannels"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestPizWritesSubsampledChannels"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestPizRearrangeRefusesWrongSize"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
+    },
+    {
+      "id": "multipart-piz-rows-every-scanline",
+      "codec": "PIZ",
+      "description": "The multi-part PIZ path tells PIZ every channel has a row on every scanline of the chunk",
+      "spec": "OpenEXR ImfPizCompressor.cpp (3.1), compress and uncompress, and OpenEXRCore internal_piz.c (3.4), internal_exr_apply_piz and internal_exr_undo_piz: the chunk's scanlines are walked in y and a channel is copied to or from its own run of rows only where it has one (`if (modp (y, cd.ys) != 0) continue;`, `if ((cury % curc->y_samples) != 0) continue;`), so PIZ's working buffer holds each channel's rows together and a channel with ySampling n has a row only where y is a multiple of n. compressChunkData passed the chunk's height for every channel. NewMultiPartWriter refuses a scanline part with a ySampling above 1, so no file shows it; with the refusal lifted the path would hand PIZ more rows than the chunk holds.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "exr/multipart.go",
+          "count": 1,
+          "old": "\t\t\t\tNY:   sampledRows(minY, minY+height-1, int(ch.YSampling)),\n",
+          "new": "\t\t\t\tNY:   height,\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestMultiPartRefusesYSubsampling"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestMultiPartPIZSubsampledDoesNotPanic"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./exr/",
+          "run": "TestMultiPartPizChunkHoldsSubsampledRows"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }
