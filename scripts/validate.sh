@@ -2299,6 +2299,25 @@ else
 	# channel's own coordinates. So the write side is "the reference agrees
 	# with what we meant" and the read side is "we agree with the reference on
 	# the same bytes".
+	#
+	# And a third thing, since this section passed for a case that was broken.
+	# PIZ left each channel's rows in the wrong order whenever ySampling was
+	# above 1, reading and writing: Flowers.exr rewritten as PIZ came back with
+	# 527,601 of 575,456 luminance samples wrong. This loop reported piz 2x2 as
+	# agreeing with libOpenEXR all the while. The image was 16x16, its one PIZ
+	# chunk came to exactly the size of its samples, and a chunk that does not
+	# shrink is stored as it is, so PIZ never ran. Measured on those files: PIZ
+	# and ZIPS stored every chunk raw at both samplings, and RLE, ZIP and PXR24
+	# did compress theirs.
+	#
+	# So every compressed file is now held, chunk by chunk, against the
+	# uncompressed file of the same image (scripts/chunkpacked.py), and a chunk
+	# that is not smaller than its samples fails the case. The image is 60x42
+	# with its corner at (6, -12): two PIZ chunks and three ZIP ones, the last
+	# of each partial, in a pattern every codec here shrinks. 1x2 and 2x3 are
+	# added to the samplings. 2x3 is the one whose second PIZ chunk starts
+	# between two of the channel's rows; at 2 no chunk can, because the format
+	# wants the data window to start on a multiple of every sampling.
 	if [ ! -x "$PARTDUMP" ]; then
 		skip "subsampled channels: exrpartdump could not be built against the reference"
 	elif ! go build -o "$WORK/subsampgen" ./scripts/subsampgen/ 2>"$WORK/ss.err"; then
@@ -2308,8 +2327,10 @@ else
 		mkdir -p "$SSDIR"
 		ss_fail=0
 		ss_ran=0
+		# none comes first: it is what the other codecs' chunks are measured
+		# against.
 		for codec in none rle zips zip piz pxr24; do
-			for samp in "2 1" "2 2"; do
+			for samp in "2 1" "1 2" "2 2" "2 3"; do
 				set -- $samp
 				xs=$1
 				ys=$2
@@ -2319,6 +2340,12 @@ else
 					continue
 				fi
 				exrfile=$(awk '/^# file/ {print $3}' "$SSDIR/ours.dump")
+				if [ "$codec" != none ] &&
+					! d=$(python3 scripts/chunkpacked.py --min-chunks 2 "$SSDIR/sub_none_${xs}x${ys}.exr" "$exrfile" 2>&1); then
+					fail "subsampled $codec ${xs}x${ys}: the codec did not run on every chunk, so the file says nothing about it: $(printf '%s' "$d" | tail -1 | cut -c1-140)"
+					ss_fail=1
+					continue
+				fi
 				if ! "$PARTDUMP" "$exrfile" >"$SSDIR/ref.dump" 2>"$SSDIR/err2"; then
 					fail "subsampled $codec ${xs}x${ys}: the reference refused the file: $(head -1 "$SSDIR/err2")"
 					ss_fail=1
@@ -2334,7 +2361,7 @@ else
 		if [ "$ss_ran" -eq 0 ]; then
 			fail "subsampled channels: nothing was compared"
 		elif [ "$ss_fail" -eq 0 ]; then
-			pass "subsampled channels: $ss_ran codec and sampling combinations agree with libOpenEXR sample for sample, 4:2:2 and 4:2:0"
+			pass "subsampled channels: $ss_ran codec and sampling combinations agree with libOpenEXR sample for sample, at 2x1, 1x2, 2x2 and 2x3, and every chunk of every compressed file is smaller than its samples"
 		fi
 
 		# Signal: the comparison must reject a file whose samples are wrong, or
@@ -2345,6 +2372,16 @@ else
 				fail "subsampled signal check: deliberately shifted samples compared clean"
 			else
 				pass "subsampled signal check: the comparison reports shifted samples"
+			fi
+		fi
+
+		# Signal: the chunk check must report a chunk that did not shrink. An
+		# uncompressed file measured against itself is nothing else.
+		if [ -f "$SSDIR/sub_none_2x2.exr" ]; then
+			if python3 scripts/chunkpacked.py "$SSDIR/sub_none_2x2.exr" "$SSDIR/sub_none_2x2.exr" >/dev/null 2>&1; then
+				fail "subsampled signal check: chunks stored raw were reported as compressed"
+			else
+				pass "subsampled signal check: the chunk check reports chunks stored raw"
 			fi
 		fi
 
