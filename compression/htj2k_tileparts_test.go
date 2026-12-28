@@ -279,3 +279,57 @@ func TestHTJ2KEncoderWritesOneTilePart(t *testing.T) {
 		}
 	}
 }
+
+// TestHTJ2KPackedPacketHeadersAreNotEmptyPackets: a constant chunk's later
+// tile-parts are all zero bytes, which are empty packets only while the packet
+// headers are in the data. A PPM or PPT segment says they are not.
+func TestHTJ2KPackedPacketHeadersAreNotEmptyPackets(t *testing.T) {
+	f, err := exr.OpenFile(filepath.Join("..", "exr", "testdata", "conformance", "constant_half_htj2k32.exr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	_, data, err := f.ReadChunk(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _, err := compression.HTJ2KExtractCodestream(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := htChunk{header: data[:len(data)-len(cs)]}
+	for _, ch := range f.Header(0).Channels().SortedByName() {
+		c.channels = append(c.channels, compression.HTJ2KChannelInfo{
+			Type: compression.HTJ2KPixelTypeHalf, Width: 64, Height: 32, XSampling: 1, YSampling: 1, Name: ch.Name})
+	}
+	parts := tileParts(t, cs)
+
+	// insert puts a segment at an offset, inside tile-part p if p >= 0.
+	insert := func(at, p int, segment ...byte) []byte {
+		out := append(append(append([]byte{}, cs[:at]...), segment...), cs[at:]...)
+		if p >= 0 {
+			psot := out[parts[p].sot+6:]
+			binary.BigEndian.PutUint32(psot, binary.BigEndian.Uint32(psot)+uint32(len(segment)))
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name    string
+		cs      []byte
+		refused bool
+	}{
+		{"as written", cs, false},
+		{"a comment in the main header", insert(parts[0].sot, -1, 0xFF, 0x64, 0, 4, 0, 0), false},
+		{"PPM", insert(parts[0].sot, -1, 0xFF, 0x60, 0, 4, 0, 0), true},
+		{"PPT in the first tile-part", insert(parts[0].data-2, 0, 0xFF, 0x61, 0, 4, 0, 0), true},
+		{"PPT in the last tile-part", insert(parts[5].data-2, 5, 0xFF, 0x61, 0, 4, 0, 0), true},
+	} {
+		_, err := compression.HTJ2KDecompress(c.with(tc.cs), 0, c.channels)
+		if tc.refused && !errors.Is(err, compression.ErrHTJ2KUnsupported) {
+			t.Errorf("%s: got %v, want ErrHTJ2KUnsupported", tc.name, err)
+		}
+		if !tc.refused && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}

@@ -6,6 +6,8 @@ import "encoding/binary"
 // (ISO/IEC 15444-1 Table A.2 and 15444-2 Table A.2).
 const (
 	j2kSOC = 0xFF4F
+	j2kPPM = 0xFF60
+	j2kPPT = 0xFF61
 	j2kNLT = 0xFF76
 	j2kSOT = 0xFF90
 	j2kSOD = 0xFF93
@@ -40,6 +42,12 @@ func j2kFindMarker(cs []byte, pos int, marker uint16) (int, bool) {
 		pos = next
 	}
 	return 0, false
+}
+
+// j2kHasSegment reports whether a run of whole marker segments holds marker.
+func j2kHasSegment(segments []byte, marker uint16) bool {
+	_, ok := j2kFindMarker(segments, 0, marker)
+	return ok
 }
 
 // j2kMainHeader returns the main header's marker segments: what lies between

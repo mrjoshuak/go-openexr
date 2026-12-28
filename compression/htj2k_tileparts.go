@@ -13,9 +13,10 @@ import (
 // It is temporary. go-jpeg2000 before 1.6.0 decodes only the first tile-part
 // of each tile and reports success, so the chunk would come back as a blurred
 // image of the right size. When go.mod moves to go-jpeg2000 1.6.0 or later,
-// remove htj2kCheckPixels, htj2kCheckPackets, htj2kCheckTileParts and
-// j2kOnlyEmptyPackets, and do what htj2k_tileparts_test.go says with the tests
-// and fixtures. ErrHTJ2KUnsupported and the marker helpers have other users.
+// remove htj2kCheckPixels, htj2kCheckPackets, htj2kCheckTileParts,
+// j2kOnlyEmptyPackets and j2kHasSegment, and do what htj2k_tileparts_test.go
+// says with the tests and fixtures. ErrHTJ2KUnsupported and the other marker
+// helpers have other users.
 
 var errHTJ2KTileParts = fmt.Errorf("%w: it divides a tile into tile-parts, as OpenEXR 3.5 writes it; "+
 	"rewrite the file with another compression, such as ZIP, to read it", ErrHTJ2KUnsupported)
@@ -51,6 +52,9 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 		return ErrHTJ2KCorrupted
 	}
 	pos := 2 + len(header)
+	// With PPM or PPT the packet headers are kept in those segments, and the
+	// tile-part data is packet bodies, whose zero bytes are not empty packets.
+	packedHeaders := j2kHasSegment(header, j2kPPM)
 
 	declared, seen := 0, 0 // tile-parts the TNsot fields promise, and those present
 	prevTile, prevPart := -1, 0
@@ -80,6 +84,10 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 		if !allowEmpty && (part > 0 || count > 1) {
 			return errHTJ2KTileParts
 		}
+		sod, hasSOD := j2kFindMarker(cs[:end], pos+j2kSOTSize, j2kSOD)
+		if hasSOD && j2kHasSegment(cs[pos+j2kSOTSize:sod], j2kPPT) {
+			packedHeaders = true
+		}
 		if part == 0 {
 			declared += count
 		} else {
@@ -88,11 +96,10 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 			if tile != prevTile || part != prevPart+1 {
 				return errHTJ2KTileParts
 			}
-			sod, ok := j2kFindMarker(cs[:end], pos+j2kSOTSize, j2kSOD)
-			if !ok {
+			if !hasSOD {
 				return ErrHTJ2KCorrupted
 			}
-			if !j2kOnlyEmptyPackets(cs[sod+2 : end]) {
+			if packedHeaders || !j2kOnlyEmptyPackets(cs[sod+2:end]) {
 				return errHTJ2KTileParts
 			}
 		}
@@ -106,10 +113,11 @@ func htj2kCheckTileParts(cs []byte, allowEmpty bool) error {
 	return nil
 }
 
-// j2kOnlyEmptyPackets reports whether tile-part data is nothing but empty
-// packets. A packet header's first bit says whether the packet holds anything
-// (ISO/IEC 15444-1 B.10.3), so an empty packet is a single zero byte. The last
-// tile-part runs into the EOC marker when its Psot is zero.
+// j2kOnlyEmptyPackets reports whether tile-part data that carries its own packet
+// headers is nothing but empty packets. A packet header's first bit says whether
+// the packet holds anything (ISO/IEC 15444-1 B.10.3), so an empty packet is a
+// single zero byte. The last tile-part runs into the EOC marker when its Psot is
+// zero.
 func j2kOnlyEmptyPackets(data []byte) bool {
 	for _, b := range bytes.TrimSuffix(data, j2kEOC) {
 		if b != 0 {
