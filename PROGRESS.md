@@ -147,6 +147,10 @@ more than 128 bits, the slow one everywhere else.
 - [x] A code or run count that starts inside the declared bits and ends past
       them, inside the stream's last byte, decodes. 1.4.39 made that an error;
       the fast decoder reads all of these and the slow one the long codes.
+      This reads one thing no reference path does: a short code across the
+      end of a block of 128 bits or fewer, which only the slow decoder sees.
+      Every bit read is in the buffer, and the slow decoder's own boundary is
+      the width of its lookup table, so it was not copied.
 - [x] A run count of 0 stays a no-op, as in `hufDecode`, and is pinned.
 
 Waiting for Joshua:
@@ -163,9 +167,11 @@ Waiting for Joshua:
 
 Measured gaps, recorded rather than omitted:
 
-- The whole of `scripts/validate.sh` has not been run on this branch. Its
-  changed sections were run through scratch runners against Homebrew OpenEXR
-  3.5.5, and CI builds 3.4.0. The first full run is the one CI makes.
+- `scripts/validate.sh` was run whole on this branch, on macOS arm64 against
+  Homebrew OpenEXR 3.5.5 and OpenImageIO 3.2.3: 288 checks, 287 passed, none
+  skipped. The one failure is `staticcheck`, whose installed build cannot read
+  Go 1.27's export data and stops before it looks at any code. CI builds
+  OpenEXR 3.4.0 and has not seen this branch.
 - Go 1.23 and 1.24 were used for `./compression` only.
 - B44 and B44A still refuse a channel with ySampling above 1, in both
   directions, and the multi-part writer refuses one for any codec. The
