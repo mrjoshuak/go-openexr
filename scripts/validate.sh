@@ -3175,8 +3175,19 @@ else
 					pass "$row: bit-identical to the reference's own reading (${verdict#exact } samples)"
 					;;
 				"unsupported "*)
-					ht_refused=$((ht_refused + 1))
-					pass "$row: refused, not misread: $(printf '%s' "${verdict##*cannot decode: }" | cut -d';' -f1)"
+					# A refusal passes only where this library is allowed
+					# one: a UINT channel, or a tile divided into tile-parts.
+					# Anything else it refuses is a file it used to read.
+					python3 scripts/htj2kparts.py "$htfile" 2>"$HTDIR/err"
+					ht_divided=$?
+					if [ "$ht_divided" -gt 1 ]; then
+						fail "$row: could not tell whether the file divides a tile: $(head -1 "$HTDIR/err" | cut -c1-110)"
+					elif [ "$type" != "uint" ] && [ "$ht_divided" = "1" ]; then
+						fail "$row: refused a file with no divided tile and no UINT channel: $(printf '%s' "${verdict##*cannot decode: }" | cut -d';' -f1)"
+					else
+						ht_refused=$((ht_refused + 1))
+						pass "$row: refused, not misread: $(printf '%s' "${verdict##*cannot decode: }" | cut -d';' -f1)"
+					fi
 					;;
 				*) fail "$row: this library misread, or failed on, a file the reference wrote: $(printf '%s' "$verdict" | cut -c1-160)" ;;
 				esac
@@ -3184,8 +3195,20 @@ else
 		done
 		note "HTJ2K files the reference wrote: $ht_exact read exactly, $ht_refused refused as unsupported"
 
-		# ---- signal: a wrong sample must be reported as one, and a damaged
-		# file must not pass for an unsupported one.
+		# ---- signal: a wrong sample must be reported as one, a damaged file
+		# must not pass for an unsupported one, and the check that excuses a
+		# refusal must tell a divided tile from a whole one.
+		# The corpus file is OpenEXR 3.5's, six tile-parts to a tile. The
+		# other is this library's own, which writes one.
+		python3 scripts/htj2kparts.py exr/testdata/conformance/grad_half_htj2k32.exr 2>/dev/null
+		ht_yes=$?
+		python3 scripts/htj2kparts.py "$FIX/wr_half_htj2k32.exr" 2>/dev/null
+		ht_no=$?
+		if [ "$ht_yes" = "0" ] && [ "$ht_no" = "1" ]; then
+			pass "HTJ2K read signal check: a divided tile is told from a whole one"
+		else
+			fail "HTJ2K read signal check: htj2kparts.py said $ht_yes for a divided file and $ht_no for a whole one; want 0 and 1"
+		fi
 		if [ -s "$HTDIR/half_htj2k32.ref.exr" ]; then
 			if "$SCANCMP" "$HTDIR/half_htj2k32.ref.exr" "$FIX/wr_half_b44.exr" 2>/dev/null | grep -q '^differ '; then
 				pass "HTJ2K read signal check: the comparison reports samples that differ"
