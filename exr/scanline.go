@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/mrjoshuak/go-openexr/compression"
+	"github.com/mrjoshuak/go-openexr/internal/chunkgeom"
 	"github.com/mrjoshuak/go-openexr/internal/predictor"
 )
 
@@ -195,17 +196,10 @@ func (r *ScanlineReader) Header() *Header {
 // decompress at all — measured on a 16x16 fixture, none, rle, zips, zip and piz
 // all produced files libOpenEXR refused, and pxr24 produced one it read with
 // 359 of 384 samples wrong.
+//
+// The count itself is in internal/chunkgeom, where cmd/exrcheck uses it too.
 func sampledRows(y1, y2, ySampling int) int {
-	if ySampling <= 1 {
-		return y2 - y1 + 1
-	}
-	n := 0
-	for y := y1; y <= y2; y++ {
-		if y%ySampling == 0 {
-			n++
-		}
-	}
-	return n
+	return chunkgeom.SampledRows(y1, y2, ySampling)
 }
 
 // storesRow reports whether a channel with the given ySampling holds a sample
