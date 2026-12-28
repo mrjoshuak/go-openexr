@@ -3348,6 +3348,45 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-table-run-past-last-symbol",
+      "codec": "PIZ/huffman",
+      "description": "A run of zeros in the code-length table that passes the block's last symbol is cut off there",
+      "spec": "OpenEXR internal_huf.c. hufUnpackEncTable: `if (im + zerun > iM + 1) return EXR_ERR_CORRUPT_CHUNK;`, for the short run codes 59 to 62 and for 63 with its count. fasthuf_initialize: `if (symbol > (uint64_t) maxSymbol)` returns EXR_ERR_CORRUPT_CHUNK, \"Run beyond end of table\". Run through the reference by scripts/hufref on both sides of the 128-bit threshold: every such table is refused and a run that ends on the last symbol is accepted. On the hufDecode path the refusal comes from hufBuildDecTable, because internal_huf_decompress ignores what hufUnpackEncTable returns.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 2,
+          "old": "\t\t\tif symbol+runLen > iM+1 {\n\t\t\t\treturn nil, 0, ErrHuffmanCorrupted\n\t\t\t}\n",
+          "new": "\t\t\tif symbol+runLen > iM+1 {\n\t\t\t\trunLen = iM + 1 - symbol\n\t\t\t}\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHufTableRangeMatchesSpecVector"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZDecompressErrors"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestHufTableRunPastTheLastSymbolIsAnError"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

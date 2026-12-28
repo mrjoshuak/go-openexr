@@ -1385,8 +1385,10 @@ func unpackHufTableRange(data []byte, im, iM int) ([]int, int, error) {
 				return nil, 0, err
 			}
 			runLen := int(count) + shortestLongRun
+			// Both of the reference's decoders refuse a table whose run of
+			// zeros passes the last symbol (scripts/hufref).
 			if symbol+runLen > iM+1 {
-				runLen = iM + 1 - symbol
+				return nil, 0, ErrHuffmanCorrupted
 			}
 			// Zeros are already in codeLengths (default value)
 			symbol += runLen - 1 // -1 because loop increments
@@ -1394,7 +1396,7 @@ func unpackHufTableRange(data []byte, im, iM int) ([]int, int, error) {
 			// Short zero run: 2-5 zeros
 			runLen := int(code) - shortZeroCodeRun + 2
 			if symbol+runLen > iM+1 {
-				runLen = iM + 1 - symbol
+				return nil, 0, ErrHuffmanCorrupted
 			}
 			symbol += runLen - 1 // -1 because loop increments
 		} else {
