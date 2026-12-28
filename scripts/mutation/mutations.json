@@ -3516,6 +3516,81 @@
         "added": "killed",
         "existing": "survived"
       }
+    },
+    {
+      "id": "huffman-code-across-the-declared-end-refused",
+      "codec": "PIZ/huffman",
+      "description": "A code or a run count that starts inside the declared bits and ends past them, in the stream's last byte, is refused",
+      "spec": "OpenEXR internal_huf.c. hufDecode's main loop, `while (lc >= HUF_DECBITS)`, looks codes up from the bits it has in hand without comparing them with the declared count; only the loop after it, which begins `i = (8 - ni) & 7; c >>= i; lc -= (int) i;`, stops at the declared end. fasthuf_decode runs `while (dstIdx < numDstElems)` and uses the count only to load words. Run through the reference by scripts/hufref: hufDecode reads a 16-bit code declared one and two bits short and a run count declared three bits short, and refuses a four-bit code or a byte-aligned count declared short, which it has fewer than 14 bits in hand for; fasthuf_decode reads all of them, and also a code that starts at the declared end and codes it completes with zeros of its own. docs/CONFORMANCE.md rule 3: accept what the reference reads where the meaning is certain, which it is when every bit of the code is in the stream's bytes; rule 4 keeps out the code that starts in the padding and the bits that are not there.",
+      "symmetric": false,
+      "edits": [
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\t\tif codeLen > 0 && codeLen <= bitsInBuffer {\n\t\t\t\tsymbol = tableSymbol[idx]\n\t\t\t\tbuffer <<= codeLen\n\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\tbitsRemaining -= codeLen\n",
+          "new": "\t\t\tif codeLen > 0 && codeLen <= bitsInBuffer && codeLen <= bitsRemaining {\n\t\t\t\tsymbol = tableSymbol[idx]\n\t\t\t\tbuffer <<= codeLen\n\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\tbitsRemaining -= codeLen\n"
+        },
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\t\t\tif codeLen > bitsInBuffer {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n\t\t\t\tmask := ^uint64(0) << (64 - codeLen)\n\t\t\t\tmaskedBuffer := buffer & mask\n\t\t\t\tif maskedBuffer == lc.code {\n\t\t\t\t\tsymbol = lc.symbol\n\t\t\t\t\tbuffer <<= codeLen\n\t\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\t\tbitsRemaining -= codeLen\n",
+          "new": "\t\t\t\tif codeLen > bitsInBuffer || codeLen > bitsRemaining {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n\t\t\t\tmask := ^uint64(0) << (64 - codeLen)\n\t\t\t\tmaskedBuffer := buffer & mask\n\t\t\t\tif maskedBuffer == lc.code {\n\t\t\t\t\tsymbol = lc.symbol\n\t\t\t\t\tbuffer <<= codeLen\n\t\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\t\tbitsRemaining -= codeLen\n"
+        },
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\t\t\t\tif codeLen > bitsInBuffer {\n\t\t\t\t\t\tcontinue\n\t\t\t\t\t}\n\t\t\t\t\tmask := ^uint64(0) << (64 - codeLen)\n\t\t\t\t\tmaskedBuffer := buffer & mask\n\t\t\t\t\tif maskedBuffer == lc.code {\n\t\t\t\t\t\tsymbol = lc.symbol\n\t\t\t\t\t\tbuffer <<= codeLen\n\t\t\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\t\t\tbitsRemaining -= codeLen\n",
+          "new": "\t\t\t\t\tif codeLen > bitsInBuffer || codeLen > bitsRemaining {\n\t\t\t\t\t\tcontinue\n\t\t\t\t\t}\n\t\t\t\t\tmask := ^uint64(0) << (64 - codeLen)\n\t\t\t\t\tmaskedBuffer := buffer & mask\n\t\t\t\t\tif maskedBuffer == lc.code {\n\t\t\t\t\t\tsymbol = lc.symbol\n\t\t\t\t\t\tbuffer <<= codeLen\n\t\t\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\t\t\tbitsRemaining -= codeLen\n"
+        },
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\t\t\tif codeLen > 0 && codeLen <= bitsInBuffer {\n\t\t\t\t\tsymbol = tableSymbol[idx]\n\t\t\t\t\tbuffer <<= codeLen\n\t\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\t\tbitsRemaining -= codeLen\n",
+          "new": "\t\t\t\tif codeLen > 0 && codeLen <= bitsInBuffer && codeLen <= bitsRemaining {\n\t\t\t\t\tsymbol = tableSymbol[idx]\n\t\t\t\t\tbuffer <<= codeLen\n\t\t\t\t\tbitsInBuffer -= codeLen\n\t\t\t\t\tbitsRemaining -= codeLen\n"
+        },
+        {
+          "file": "compression/huffman.go",
+          "count": 1,
+          "old": "\t\t\tif bitsInBuffer < 8 {\n\t\t\t\tbreak // Not enough bits for RLE count\n",
+          "new": "\t\t\tif bitsInBuffer < 8 || bitsRemaining < 8 {\n\t\t\t\tbreak // Not enough bits for RLE count\n"
+        }
+      ],
+      "existing_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderShortDecodeIsAnError"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderReadsLongCodesAtEveryAlignment"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderDoesNotReadPastTheStream"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestPIZCompressDecompressSimple"
+        },
+        {
+          "pkg": "./exr/",
+          "run": "TestConformanceDecodesReferenceFiles"
+        }
+      ],
+      "added_tests": [
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderReadsACodeAcrossTheDeclaredEnd"
+        },
+        {
+          "pkg": "./compression/",
+          "run": "TestFastHufDecoderDeclaredEndAtEveryBit"
+        }
+      ],
+      "expect": {
+        "added": "killed",
+        "existing": "survived"
+      }
     }
   ]
 }

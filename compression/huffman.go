@@ -1137,6 +1137,15 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 			println("  WARNING: RLE symbol NOT in longCodes!")
 		}
 	}
+	// The stream is the bytes its nBits bits reach into; nothing after them
+	// is read. A code that starts inside the declared bits may end past them
+	// in the last of those bytes, where its bits are, and the same goes for a
+	// run's count: a block whose bit count falls a few bits short is read by
+	// both of the reference's decoders (scripts/hufref). No code starts past
+	// the declared bits, so padding is never taken for a value.
+	if nBits > 0 && (nBits-1)/8 < len(data) {
+		data = data[:(nBits-1)/8+1]
+	}
 	resultIdx := 0
 	dataLen := len(data)
 	bitsRemaining := nBits // Track bits consumed to know when to stop
@@ -1210,7 +1219,7 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 		if buffer >= tableMin {
 			idx := buffer >> fastHufIndexShift
 			codeLen = int(tableCodeLen[idx])
-			if codeLen > 0 && codeLen <= bitsInBuffer && codeLen <= bitsRemaining {
+			if codeLen > 0 && codeLen <= bitsInBuffer {
 				symbol = tableSymbol[idx]
 				buffer <<= codeLen
 				bitsInBuffer -= codeLen
@@ -1240,7 +1249,7 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 			for i := lo - 1; i >= 0; i-- {
 				lc := &longCodes[i]
 				codeLen = int(lc.length)
-				if codeLen > bitsInBuffer || codeLen > bitsRemaining {
+				if codeLen > bitsInBuffer {
 					continue
 				}
 				mask := ^uint64(0) << (64 - codeLen)
@@ -1263,7 +1272,7 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 				for i := lo; i < n; i++ {
 					lc := &longCodes[i]
 					codeLen = int(lc.length)
-					if codeLen > bitsInBuffer || codeLen > bitsRemaining {
+					if codeLen > bitsInBuffer {
 						continue
 					}
 					mask := ^uint64(0) << (64 - codeLen)
@@ -1289,7 +1298,7 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 			if bitsInBuffer > 0 && bitsInBuffer <= fastHufTableBits {
 				idx := buffer >> fastHufIndexShift
 				codeLen = int(tableCodeLen[idx])
-				if codeLen > 0 && codeLen <= bitsInBuffer && codeLen <= bitsRemaining {
+				if codeLen > 0 && codeLen <= bitsInBuffer {
 					symbol = tableSymbol[idx]
 					buffer <<= codeLen
 					bitsInBuffer -= codeLen
@@ -1325,7 +1334,7 @@ func (d *FastHufDecoder) DecodeIntoWithBits(data []byte, result []uint16, nBits 
 				}
 			}
 
-			if bitsInBuffer < 8 || bitsRemaining < 8 {
+			if bitsInBuffer < 8 {
 				break // Not enough bits for RLE count
 			}
 
